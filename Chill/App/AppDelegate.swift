@@ -134,6 +134,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
             .environment(profileEngine)
             .environment(powerMonitor)
             .environment(appMonitor)
+            .environment(updateController)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 860, height: 620),

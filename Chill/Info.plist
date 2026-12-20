@@ -30,7 +30,13 @@
 	<string>NSApplication</string>
 	<key>NSRequiresIPhoneOS</key>
 	<false/>
-	<key>SUEnableInstallerLauncherService</key>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
 	<key>SUFeedURL</key>
 	<string>https://github.com/ibrue/chill/releases/latest/download/appcast.xml</string>

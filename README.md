@@ -44,7 +44,11 @@ Chill checks for updates via [Sparkle](https://sparkle-project.org/) against the
 https://github.com/ibrue/chill/releases/latest/download/appcast.xml
 ```
 
-Click the download arrow in the popover header to check manually. Updates are delivered as signed, notarized `.pkg` files - installing one will prompt for your admin password (because the privileged helper has to be re-installed).
+Starting in 1.0.4, automatic checks and downloads are on by default. Existing preferences are preserved. Change either setting under **Settings → General**, or use the download arrow in the popover to check now. Chill verifies the signed feed and package. macOS asks for administrator approval to install the update because it includes the privileged helper.
+
+## History
+
+**Settings → History** shows the last ten minutes of temperature and fan readings, with gaps when readings are missing. Session peaks can be reset independently. Export CSV saves the recent samples with UTC timestamps. Copy diagnostics includes the OS, app version, helper status and latest poll. A warning appears after ten seconds without fresh readings.
 
 ### Releasing a new version (maintainers)
 

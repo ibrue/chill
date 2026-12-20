@@ -16,7 +16,26 @@ final class UpdateController: NSObject {
     private var updaterController: SPUStandardUpdaterController?
 
     @ObservationIgnored
-    private var canCheckObservation: NSKeyValueObservation?
+    private var observations: [NSKeyValueObservation] = []
+
+    private(set) var automaticChecks = false
+    private(set) var automaticDownloads = false
+
+    func setAutomaticChecks(_ enabled: Bool) {
+        updaterController?.updater.automaticallyChecksForUpdates = enabled
+    }
+
+    func setAutomaticDownloads(_ enabled: Bool) {
+        updaterController?.updater.automaticallyDownloadsUpdates = enabled
+    }
+
+    // Sparkle also updates these preferences from its own update window.
+    private func refreshSettings() {
+        guard let updater = updaterController?.updater else { return }
+        canCheckForUpdates = updater.canCheckForUpdates
+        automaticChecks = updater.automaticallyChecksForUpdates
+        automaticDownloads = updater.automaticallyDownloadsUpdates
+    }
 
     override init() {
         let edKey = (Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String) ?? ""
@@ -34,9 +53,13 @@ final class UpdateController: NSObject {
         )
         updaterController = controller
 
-        canCheckObservation = controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
-            DispatchQueue.main.async {
-                self?.canCheckForUpdates = updater.canCheckForUpdates
+        refreshSettings()
+        let properties: [KeyPath<SPUUpdater, Bool>] = [
+            \.canCheckForUpdates, \.automaticallyChecksForUpdates, \.automaticallyDownloadsUpdates
+        ]
+        observations = properties.map { property in
+            controller.updater.observe(property, options: [.new]) { [weak self] _, _ in
+                DispatchQueue.main.async { self?.refreshSettings() }
             }
         }
     }

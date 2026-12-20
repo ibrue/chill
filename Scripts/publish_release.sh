@@ -65,6 +65,11 @@ SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' 
 BUILD_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PLIST")"
 MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP_PLIST" 2>/dev/null || echo 14.0)"
 
+if [ "$SHORT_VERSION" != "$VERSION" ]; then
+    echo "Version mismatch between the package and app bundle" >&2
+    exit 1
+fi
+
 echo "==> Signing the package for Sparkle (EdDSA key from keychain)"
 # generate_appcast does not recognize a bare .pkg, and Chill ships pkg updates
 # (so the privileged helper is reinstalled with each update), so we sign the
@@ -91,6 +96,10 @@ cat > "$APPCAST_PATH" <<EOF
   </channel>
 </rss>
 EOF
+# 1.0.4 and later require the feed itself to be signed as well as the package.
+# Sign last because modifying any feed content invalidates its signature.
+"$SPARKLE_BIN_DIR/sign_update" "$APPCAST_PATH"
+"$SPARKLE_BIN_DIR/sign_update" --verify "$APPCAST_PATH"
 xmllint --noout "$APPCAST_PATH"
 echo "Wrote $APPCAST_PATH (version $SHORT_VERSION, build $BUILD_VERSION)"
 

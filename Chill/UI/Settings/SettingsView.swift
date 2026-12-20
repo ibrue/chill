@@ -234,6 +234,7 @@ private struct OverviewSettingsPage: View {
 }
 
 private struct GeneralSettingsPage: View {
+    @Environment(UpdateController.self) private var updates
     @Environment(ChillSettingsStore.self) private var settingsStore
     @State private var launchAtLoginEnabled = false
     @State private var launchStatusText = "Checking..."
@@ -271,6 +272,24 @@ private struct GeneralSettingsPage: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                }
+            }
+
+            if updates.isUpdaterEnabled {
+                GlassCard(cornerRadius: 16, padding: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SettingsSectionTitle(icon: "arrow.down.circle", title: "Updates",
+                                             detail: "Installing a helper update requires administrator approval.")
+                        Toggle("Check for updates automatically", isOn: Binding(
+                            get: { updates.automaticChecks }, set: updates.setAutomaticChecks))
+                        Toggle("Download updates automatically", isOn: Binding(
+                            get: { updates.automaticChecks && updates.automaticDownloads },
+                            set: updates.setAutomaticDownloads))
+                            .disabled(!updates.automaticChecks)
+                        Button("Check for Updates…", action: updates.checkForUpdates)
+                            .disabled(!updates.canCheckForUpdates)
+                    }
+                    .toggleStyle(.switch)
                 }
             }
         }
@@ -734,5 +753,6 @@ private struct InfoRow: View {
         .environment(FanController())
         .environment(ProfileEngine())
         .environment(PowerMonitor())
+        .environment(UpdateController())
         .environment(AppMonitor(settingsStore: ChillSettingsStore(), profileEngine: ProfileEngine()))
 }

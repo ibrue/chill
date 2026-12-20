@@ -21,8 +21,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     let settingsStore = ChillSettingsStore()
     let sensorManager = SensorManager()
     let fanController = FanController()
-    let profileEngine = ProfileEngine()
+    let profileEngine = ProfileEngine(defaults: UserDefaults(suiteName: ChillConstants.suiteName) ?? .standard)
     let powerMonitor = PowerMonitor()
+    let energyController = EnergyController()
     let updateController = UpdateController()
     private(set) lazy var appMonitor = AppMonitor(
         settingsStore: settingsStore,
@@ -40,13 +41,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         _ = appMonitor
 
         // Wire sensor reads through the helper, and start the profile->fan loop.
-        sensorManager.attach(fanController: fanController)
+        sensorManager.attach(fanController: fanController) { [weak powerMonitor] in
+            powerMonitor?.source ?? .unknown
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil
+        )
         profileApplier.start()
         startStatusUpdates()
 
         if !settingsStore.hasCompletedOnboarding {
             showOnboardingWindow()
         }
+    }
+
+    @objc private func didWake(_ notification: Notification) {
+        sensorManager.didWake()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -81,6 +91,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     /// continue rendering every sensor update, even though no pixels are on
     /// screen.
     private func makePopover() -> NSPopover {
+        let popover = NSPopover()
         let popoverView = PopoverView(onOpenSettings: { [weak self] in
             self?.showSettingsWindow()
         })
@@ -89,16 +100,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
             .environment(fanController)
             .environment(profileEngine)
             .environment(powerMonitor)
+            .environment(energyController)
             .environment(updateController)
+            // An existing popover keeps its initial size when the profile
+            // changes. Fit the new content without clipping the power controls.
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak popover] size in
+                guard size.width > 0, size.height > 0, popover?.contentSize != size else { return }
+                popover?.contentSize = size
+            }
 
-        let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
         // Type-erase the root so popoverDidClose can replace it with EmptyView,
         // explicitly severing every Observation subscription before AppKit
         // caches or releases its transient popover window.
-        popover.contentViewController = NSHostingController(rootView: AnyView(popoverView))
-        popover.contentSize = NSSize(width: 320, height: 480)
+        let host = NSHostingController(rootView: AnyView(popoverView))
+        host.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = host
+        popover.contentSize = host.view.fittingSize
         self.popover = popover
         return popover
     }
@@ -303,6 +322,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     /// the faster sensor stream for fan safety and visible Chill windows.
     private func scheduleStatusItemUpdate() {
         guard settingsStore.menuBarDisplayMode != .iconOnly else { return }
+        // Show first readings and loss immediately. Coalesce numeric changes.
+        if lastAvailability != statusAvailability {
+            updateStatusItem()
+            return
+        }
         let delay = statusUpdateInterval - Date().timeIntervalSince(lastStatusUpdate)
         guard delay > 0 else {
             updateStatusItem()
@@ -317,11 +341,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
+    private var lastAvailability: [Bool] = []
+    private var statusAvailability: [Bool] {
+        switch settingsStore.menuBarDisplayMode {
+        case .iconOnly: return []
+        case .temperature: return [sensorManager.displayedCPU > 0]
+        case .rpm: return [sensorManager.monitor.fan0 != nil]
+        case .temperatureAndRPM: return [sensorManager.displayedCPU > 0, sensorManager.monitor.fan0 != nil]
+        }
+    }
+
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
         statusUpdateWorkItem?.cancel()
         statusUpdateWorkItem = nil
         lastStatusUpdate = Date()
+        lastAvailability = statusAvailability
         let imagePosition: NSControl.ImagePosition = settingsStore.menuBarDisplayMode == .iconOnly ? .imageOnly : .imageLeft
         if button.imagePosition != imagePosition {
             button.imagePosition = imagePosition

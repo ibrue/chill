@@ -3,9 +3,15 @@ import Foundation
 struct MonitorHistory {
     enum Metric: String, CaseIterable {
         case cpu = "CPU", gpu = "GPU", keyboard = "Keyboard", battery = "Battery"
-        case fan0 = "Fan 0", fan1 = "Fan 1"
+        case fan0 = "Fan 0", fan1 = "Fan 1", power = "Power"
 
-        var unit: String { self == .fan0 || self == .fan1 ? "RPM" : "°C" }
+        var unit: String {
+            switch self {
+            case .fan0, .fan1: return "RPM"
+            case .power: return "W"
+            default: return "°C"
+            }
+        }
     }
 
     struct Sample {
@@ -27,6 +33,8 @@ struct MonitorHistory {
         values[.fan0] = snapshot.fan0.map(Double.init)
         values[.fan1] = snapshot.fan1.map(Double.init)
         if !values.isEmpty { lastReading = date }
+        // Power alone must not mask loss of temperature and fan telemetry.
+        values[.power] = snapshot.watts.map(Double.init)
         for (metric, value) in values { peaks[metric] = max(peaks[metric] ?? value, value) }
         samples.append(Sample(date: date, values: values))
         while samples.count > 301 || date.timeIntervalSince(samples[0].date) > 600 {

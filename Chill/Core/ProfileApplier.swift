@@ -23,6 +23,7 @@ final class ProfileApplier {
     private var lastComputedRPM: Float?
     private var lastSentTargets: [Float]?
     private var lastObservedProfileID: UUID?
+    private var wasAutomatic = false
     private var commandInFlight = false
     private var pendingTargets: [Float]?
 
@@ -59,13 +60,17 @@ final class ProfileApplier {
     private func activeProfileChanged() {
         let profile = profileEngine.activeProfile
         guard lastObservedProfileID != profile.id else { return }
+        let needsRelease = !wasAutomatic
+        wasAutomatic = profile.usesAutomaticFanControl
         lastObservedProfileID = profile.id
         lastComputedRPM = nil
         lastSentTargets = nil
         pendingTargets = nil
         fanController.activeProfileName = profile.name
         if profile.usesAutomaticFanControl {
-            fanController.setAutoMode { _ in }
+            // Preserve the initial release and every transition out of manual.
+            // Stock ↔ Adaptive alone must not cause hardware activity.
+            if needsRelease { fanController.setAutoMode { _ in } }
             return
         }
         applyCurrentReading(force: true)

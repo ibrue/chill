@@ -13,7 +13,19 @@ final class FanController: NSObject {
 
     var isHelperConnected: Bool = false
     var isManualMode: Bool = false
-    var activeProfileName: String = "Auto"
+    var activeProfileName: String = "Stock"
+    private var commandGeneration: UInt64 = 0
+    private var autoRequested = false
+    private var autoAcknowledged = false
+
+    var controlStatus: String {
+        guard isHelperConnected else { return "Helper offline · control unconfirmed" }
+        if autoRequested {
+            return autoAcknowledged && !isManualMode
+                ? "macOS Auto · helper acknowledged" : "Auto unconfirmed · check Diagnostics"
+        }
+        return isManualMode ? "Manual control" : "Manual control unconfirmed"
+    }
 
     // MARK: - Lifecycle
 
@@ -61,11 +73,12 @@ final class FanController: NSObject {
             connectionFailed(connection)
             return
         }
+        let generation = commandGeneration
         proxy.getStatus { [weak self] isManual, _, _ in
             DispatchQueue.main.async {
                 guard let self, self.connection === connection else { return }
                 self.isHelperConnected = true
-                self.isManualMode = isManual
+                if generation == self.commandGeneration { self.isManualMode = isManual }
                 self.reconnectDelay = 3
             }
         }
@@ -78,6 +91,7 @@ final class FanController: NSObject {
         connection?.invalidate()
         connection = nil
         isHelperConnected = false
+        autoAcknowledged = false
     }
 
     private func connectionFailed(_ failedConnection: NSXPCConnection) {
@@ -85,6 +99,7 @@ final class FanController: NSObject {
             guard let self, self.connection === failedConnection else { return }
             self.connection = nil
             self.isHelperConnected = false
+            self.autoAcknowledged = false
             failedConnection.invalidationHandler = nil
             failedConnection.interruptionHandler = nil
             failedConnection.invalidate()
@@ -108,6 +123,10 @@ final class FanController: NSObject {
 
     /// Set manual fan mode with target RPM
     func setFanMode(manual: Bool, fanIndex: Int = 0, targetRPM: Float, completion: @escaping (Bool) -> Void) {
+        commandGeneration &+= 1
+        autoRequested = false
+        autoAcknowledged = false
+        let currentConnection = connection
         guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in
             Self.logger.error("XPC fan command failed: \(error.localizedDescription, privacy: .public)")
             DispatchQueue.main.async { completion(false) }
@@ -118,7 +137,7 @@ final class FanController: NSObject {
 
         proxy.setFanMode(manual: manual, fanIndex: fanIndex, targetRPM: targetRPM) { success in
             DispatchQueue.main.async {
-                if success {
+                if success, currentConnection === self.connection, !self.autoRequested {
                     self.isManualMode = manual
                 }
                 completion(success)
@@ -128,6 +147,11 @@ final class FanController: NSObject {
 
     /// Return to auto mode
     func setAutoMode(completion: @escaping (Bool) -> Void) {
+        commandGeneration &+= 1
+        let generation = commandGeneration
+        autoRequested = true
+        autoAcknowledged = false
+        let currentConnection = connection
         guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in
             Self.logger.error("XPC auto-mode command failed: \(error.localizedDescription, privacy: .public)")
             DispatchQueue.main.async { completion(false) }
@@ -138,9 +162,9 @@ final class FanController: NSObject {
 
         proxy.setAutoMode { success in
             DispatchQueue.main.async {
-                if success {
+                if success, generation == self.commandGeneration, currentConnection === self.connection {
                     self.isManualMode = false
-                    self.activeProfileName = "Auto"
+                    self.autoAcknowledged = true
                 }
                 completion(success)
             }

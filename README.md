@@ -4,7 +4,10 @@ A beautiful, minimal menu bar app for controlling Apple Silicon Mac fans via SMC
 
 ## Features
 
-- **Auto Profile**: System manages fans automatically
+- **Stock** keeps the fans on macOS Auto
+- **Adaptive** watches for sustained increases in power and CPU temperature while macOS manages the fans
+- **Power flow** shows charger, battery and Mac watts in the menu-bar popover when available
+- **Energy modes** let you choose separate macOS settings for battery and charger use
 - **Chill 4°**: Apple-default CPU curve shifted 4°C earlier
 - **Chill 8°**: Apple-default CPU curve shifted 8°C earlier
 - **Performance**: Aggressive cooling curve for sustained workloads
@@ -46,9 +49,27 @@ https://github.com/ibrue/chill/releases/latest/download/appcast.xml
 
 Starting in 1.0.4, automatic checks and downloads are on by default. Existing preferences are preserved. Change either setting under **Settings → General**, or use the download arrow in the popover to check now. Chill verifies the signed feed and package. macOS asks for administrator approval to install the update because it includes the privileged helper.
 
+## Menu bar and fan profiles
+
+Chill shows CPU temperature by default unless you already saved a display preference. Missing values appear as a dash. A stopped fan reads 0 RPM.
+
+Click Chill for Stock, Adaptive, Performance and Max. **More profiles** contains Chill 4°, Chill 8° and custom curves. Stock keeps the original Auto profile ID. Selecting Stock or Adaptive directly pauses enabled app rules until you choose **Resume rules**, even across relaunches. A rule that selects either profile still ends normally when you leave that app.
+
+**Adaptive fan profile** is advisory. It uses the existing two-second poll and compares ten seconds of estimated system power with a longer baseline. A suggestion requires at least 40 seconds of usable history, a sustained power increase and rising CPU temperature. A minute of lighter load clears it. Missing readings, wake and changes between battery, charging and AC restart learning. No alerts or automatic fan targets are issued. Low Power Mode suppresses the Performance suggestion.
+
+Leaving a manual profile requests macOS Auto through the existing helper. The status reports the helper's acknowledgement. It cannot independently verify hardware mode. If the release is unconfirmed, check **Settings → Diagnostics**.
+
+## Power and battery
+
+The popover reads the Mac's battery telemetry while visible. The graph splits charger input between the battery and the Mac. When unplugged, the battery supplies the Mac's measured load. The Mac total includes the display and processors. Missing or inconsistent measurements leave the split unavailable. The SMC wattage estimate is sampled separately and may differ.
+
+Choose **On Battery** or **On Charger** to edit one [macOS energy mode](https://support.apple.com/en-euro/101613). Battery Saver selects Low Power, Adaptive selects Automatic, and Full Power selects High Power where supported. macOS switches between the saved settings when you plug or unplug the charger. Changes require **Apply** and macOS administrator authorization. Chill checks the saved mode after the request. The settings persist after Chill quits and can also be changed in System Settings. Fan profiles never change energy settings.
+
 ## History
 
-**Settings → History** shows the last ten minutes of temperature and fan readings, with gaps when readings are missing. Session peaks can be reset independently. Export CSV saves the recent samples with UTC timestamps. Copy diagnostics includes the OS, app version, helper status and latest poll. A warning appears after ten seconds without fresh readings.
+**Settings → History** shows the last ten minutes of temperature, fan speed and estimated system power readings, with gaps when readings are missing. Session peaks can be reset independently. Export CSV saves the recent samples with UTC timestamps. Copy diagnostics includes the OS, app version, helper status and latest poll. A warning appears after ten seconds without fresh temperature or fan readings.
+
+Run `Scripts/test_monitoring.sh` on macOS for offline monitoring and profile tests. The tests use simulated sensors, a fake fan controller and simulated system preferences. They do not start Chill or change energy modes.
 
 ### Releasing a new version (maintainers)
 
@@ -183,7 +204,7 @@ In Settings > Profiles, click + to create a custom profile:
 
 **Fans won't respond:**
 - Ensure ChillHelper is running: `sudo launchctl list | grep com.chill`
-- Try switching to Auto, then back to a profile
+- Try switching to Stock, then back to a profile
 - Reboot and re-run `setup.sh`
 
 **Temperature readings wrong:**

@@ -8,8 +8,26 @@ extension Notification.Name {
 /// Manages fan profiles and target RPM computation
 @Observable
 final class ProfileEngine {
-    var selectedProfile: FanProfile = .auto
-    var ruleOverrideProfile: FanProfile?
+    private(set) var selectedProfile: FanProfile = .auto
+    private var matchingProfile: FanProfile?
+    private var matchingApp: String?
+    private let defaults: UserDefaults?
+    var hasEnabledRules = false
+    private(set) var rulesPaused: Bool {
+        didSet { defaults?.set(rulesPaused, forKey: "appRulesPaused") }
+    }
+    var ruleOverrideProfile: FanProfile? { rulesPaused ? nil : matchingProfile }
+    var ruleDescription: String {
+        if rulesPaused { return "Rules paused" }
+        guard ruleOverrideProfile != nil else { return "User selected" }
+        return matchingApp.map { "App rule · \($0)" } ?? "App rule active"
+    }
+
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        rulesPaused = defaults?.bool(forKey: "appRulesPaused") ?? false
+    }
+
     private var lastRPMDecreaseTime: Date = Date()
 
     var activeProfile: FanProfile {
@@ -92,14 +110,28 @@ final class ProfileEngine {
     /// Switch active profile
     func switchProfile(_ profile: FanProfile) {
         let previousID = activeProfile.id
+        // Commit selection and override policy together. Do not briefly apply
+        // the previous manual selection when returning from an app rule.
+        if profile.usesAutomaticFanControl && (hasEnabledRules || matchingProfile != nil) {
+            rulesPaused = true
+        }
         selectedProfile = profile
         lastRPMDecreaseTime = Date()
         notifyIfActiveProfileChanged(from: previousID)
     }
 
-    func applyRuleOverride(_ profile: FanProfile?) {
+    func resumeRules() {
         let previousID = activeProfile.id
-        ruleOverrideProfile = profile
+        rulesPaused = false
+        lastRPMDecreaseTime = Date()
+        notifyIfActiveProfileChanged(from: previousID)
+    }
+
+    func applyRuleOverride(_ profile: FanProfile?, appName: String? = nil) {
+        let previousID = activeProfile.id
+        matchingProfile = profile
+        matchingApp = appName
+        guard !rulesPaused else { return }
         lastRPMDecreaseTime = Date()
         notifyIfActiveProfileChanged(from: previousID)
     }

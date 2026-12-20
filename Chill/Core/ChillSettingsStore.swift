@@ -32,11 +32,11 @@ final class ChillSettingsStore {
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
     }
 
-    private let defaults = UserDefaults(suiteName: ChillConstants.suiteName) ?? .standard
+    private let defaults: UserDefaults
 
     var customProfiles: [FanProfile] = []
     var appRules: [AppRule] = []
-    var menuBarDisplayMode: MenuBarDisplayMode = .iconOnly {
+    var menuBarDisplayMode: MenuBarDisplayMode = .temperature {
         didSet {
             defaults.set(menuBarDisplayMode.rawValue, forKey: Key.menuBarDisplayMode)
             if oldValue != menuBarDisplayMode {
@@ -57,7 +57,8 @@ final class ChillSettingsStore {
         FanProfile.allBuiltIn + customProfiles
     }
 
-    init() {
+    init(defaults: UserDefaults = UserDefaults(suiteName: ChillConstants.suiteName) ?? .standard) {
+        self.defaults = defaults
         reload()
     }
 

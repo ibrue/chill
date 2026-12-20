@@ -11,22 +11,23 @@ struct PopoverView: View {
     var onOpenSettings: () -> Void = {}
 
     var body: some View {
-        ZStack {
-            backgroundLayer
-
-            VStack(spacing: 12) {
-                header
-                curveCard
-                ProfileSwitcher(profileEngine: profileEngine, profiles: settingsStore.allProfiles)
-                sensorRow
-                bottomRow
-                Spacer(minLength: 0)
+        VStack(spacing: 12) {
+            header
+            curveCard
+            if !sensorManager.isFanless {
+                ProfileSwitcher(profileEngine: profileEngine, additionalProfiles:
+                    [.chill4, .chill8] + settingsStore.customProfiles)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 14)
+            sensorRow
+            if !sensorManager.isFanless { bottomRow }
+            PowerControls()
         }
-        .frame(minWidth: 320, minHeight: 480)
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+        .frame(width: 388)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(backgroundLayer)
     }
 
     // MARK: - Pieces
@@ -81,16 +82,14 @@ struct PopoverView: View {
                     Image(systemName: profileEngine.activeProfile.sfSymbol)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Brand.primary)
-                    Text(profileEngine.activeProfile.name)
+                    Text(sensorManager.isFanless ? "Monitoring" : profileEngine.activeProfile.name)
+                        .lineLimit(1)
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                     Spacer()
                     nowChip
                 }
 
-                FanCurveChart(
-                    curve: profileEngine.activeProfile.curve,
-                    currentTemp: sensorManager.displayedCPU
-                )
+                ActiveProfileDetail()
             }
         }
     }
@@ -137,8 +136,30 @@ struct PopoverView: View {
                         )
                     }
                 }
-                Divider().opacity(0.3)
-                PowerBar()
+            }
+        }
+    }
+}
+
+/// System profiles have no user-controlled target curve.
+struct ActiveProfileDetail: View {
+    @Environment(SensorManager.self) private var sensors
+    @Environment(FanController.self) private var controller
+    @Environment(ProfileEngine.self) private var engine
+
+    var body: some View {
+        if sensors.isFanless {
+            Text("No fans reported").font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text(controller.controlStatus)
+                .font(.caption).foregroundStyle(.secondary)
+            if engine.activeProfile.isAdaptive {
+                Text(sensors.adaptiveState.message(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled))
+                    .font(.callout)
+                    .lineLimit(2, reservesSpace: true)
+                    .help("Adaptive only suggests cooling. It never changes fan speeds.")
+            } else if !engine.activeProfile.usesAutomaticFanControl {
+                FanCurveChart(curve: engine.activeProfile.curve, currentTemp: sensors.displayedCPU)
             }
         }
     }
@@ -151,6 +172,6 @@ struct PopoverView: View {
         .environment(FanController())
         .environment(ProfileEngine())
         .environment(PowerMonitor())
+        .environment(EnergyController())
         .environment(UpdateController())
-        .frame(width: 320, height: 480)
 }

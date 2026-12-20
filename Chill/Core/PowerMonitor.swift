@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import IOKit.ps
 
-/// Monitors power state and suggests profiles
+/// Monitors power state without selecting a fan profile.
 @Observable
 final class PowerMonitor {
     private var notificationSource: CFRunLoopSource?
@@ -10,7 +10,8 @@ final class PowerMonitor {
     var isOnAC: Bool = false
     var batteryPercent: Int = 100
     var isCharging: Bool = false
-    var suggestedProfileOverride: String?
+    private(set) var source: AdaptiveDetector.Source = .unknown
+    private let statusQueue = DispatchQueue(label: "com.chill.power-status", qos: .utility)
 
     // MARK: - Lifecycle
 
@@ -46,19 +47,18 @@ final class PowerMonitor {
     }
 
     private func updatePowerStatus() {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        statusQueue.async { [weak self] in
             guard let self else { return }
 
-            // IOPSCopyPowerSourcesInfo returns Unmanaged<CFTypeRef>
-            guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else {
+            guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+                  let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef],
+                  let provider = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() as String? else {
+                DispatchQueue.main.async { self.source = .unknown }
                 return
             }
 
-            guard let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] else {
-                return
-            }
-
-            var onAC = false
+            let onAC = provider == kIOPSACPowerValue as String
+            let onBattery = provider == kIOPSBatteryPowerValue as String
             var percent = 100
             var charging = false
 
@@ -80,10 +80,6 @@ final class PowerMonitor {
                     if let isChargingVal = info[kIOPSIsChargingKey as String] as? Bool {
                         charging = isChargingVal
                     }
-
-                    if let powerSource = info[kIOPSPowerSourceStateKey as String] as? String {
-                        onAC = (powerSource == kIOPSACPowerValue as String)
-                    }
                 }
             }
 
@@ -92,14 +88,7 @@ final class PowerMonitor {
                 self.batteryPercent = percent
                 self.isCharging = charging
 
-                // Suggest profile based on power state
-                if onAC && !charging {
-                    self.suggestedProfileOverride = "Performance"
-                } else if !onAC && percent < 30 {
-                    self.suggestedProfileOverride = "Auto"
-                } else {
-                    self.suggestedProfileOverride = nil
-                }
+                self.source = onAC ? (charging ? .charging : .ac) : (onBattery ? .battery : .unknown)
             }
         }
     }

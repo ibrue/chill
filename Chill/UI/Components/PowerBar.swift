@@ -10,7 +10,7 @@ struct PowerBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            wattChip
+            wattChip.help("Estimated system power")
             Spacer(minLength: 4)
             batteryChip
         }
@@ -21,10 +21,11 @@ struct PowerBar: View {
             Image(systemName: "bolt.fill")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Brand.warm)
+            Text("SMC est.").font(.caption).foregroundStyle(.secondary)
             Text(wattText)
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .contentTransition(.numericText(value: Double(sensorManager.systemWatts)))
+                .contentTransition(.numericText(value: Double(sensorManager.systemWatts ?? 0)))
             Text("W")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -32,13 +33,14 @@ struct PowerBar: View {
     }
 
     private var wattText: String {
-        let w = sensorManager.systemWatts
-        return w > 0 ? String(format: "%.0f", w) : "-"
+        sensorManager.systemWatts.map { String(format: "%.1f", $0) } ?? "-"
     }
 
     @ViewBuilder
     private var batteryChip: some View {
-        if powerMonitor.isOnAC {
+        if powerMonitor.source == .unknown {
+            Text("—").font(.caption).foregroundStyle(.secondary)
+        } else if powerMonitor.isOnAC {
             HStack(spacing: 4) {
                 Image(systemName: "powerplug.fill")
                     .font(.system(size: 11, weight: .semibold))
@@ -46,7 +48,7 @@ struct PowerBar: View {
                 Text("AC")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                 if powerMonitor.isCharging {
-                    Text("· charging")
+                    Text("· \(powerMonitor.batteryPercent)% charging")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }

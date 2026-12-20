@@ -3,6 +3,8 @@ struct MonitorSnapshot {
     let fan0: Int?
     let fan1: Int?
     let count: Int?
+    let watts: Float?
+    let cpu: Float?
     let temperatures: Set<String>
 
     init(_ readings: [String: Float] = [:]) {
@@ -17,6 +19,9 @@ struct MonitorSnapshot {
         } else {
             count = fan1 != nil ? 2 : fan0 != nil ? 1 : nil
         }
+        let power = readings[SMCKey.systemWatts]
+        watts = power.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        cpu = readings[SMCKey.cpuComplex].flatMap { (10...125).contains($0) ? $0 : nil }
         temperatures = Set([SMCKey.cpuComplex, SMCKey.gpuDie, SMCKey.keyboardTemp, SMCKey.batteryTemp]
             .filter { key in readings[key].map { (10...125).contains($0) } ?? false })
     }

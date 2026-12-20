@@ -8,7 +8,6 @@ final class AppMonitor {
     private let settingsStore: ChillSettingsStore
     private let profileEngine: ProfileEngine
     private var appRules: [AppRule] = []
-    var currentTriggeredProfile: FanProfile?
 
     init(settingsStore: ChillSettingsStore, profileEngine: ProfileEngine) {
         self.settingsStore = settingsStore
@@ -43,6 +42,7 @@ final class AppMonitor {
 
     func reloadRules() {
         appRules = settingsStore.appRules
+        profileEngine.hasEnabledRules = appRules.contains(where: \.enabled)
     }
 
     func reloadRulesAndEvaluate() {
@@ -84,8 +84,7 @@ final class AppMonitor {
             if rule.enabled && rule.bundleID == bundleID {
                 // Load the profile by ID
                 if let profile = settingsStore.profile(withID: rule.profileID) ?? FanProfile.load(withID: rule.profileID) {
-                    currentTriggeredProfile = profile
-                    profileEngine.applyRuleOverride(profile)
+                    profileEngine.applyRuleOverride(profile, appName: rule.appName)
                     return
                 }
             }
@@ -95,7 +94,6 @@ final class AppMonitor {
     }
 
     private func clearRuleOverride() {
-        currentTriggeredProfile = nil
         profileEngine.applyRuleOverride(nil)
     }
 }

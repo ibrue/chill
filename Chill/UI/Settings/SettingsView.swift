@@ -87,7 +87,7 @@ struct SettingsView: View {
                         .foregroundStyle(fanController.isHelperConnected ? Brand.calm : Brand.warm)
                     Text(profileEngine.activeProfile.name)
                         .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    Text(profileEngine.ruleOverrideProfile == nil ? "User selected" : "App rule active")
+                    Text(profileEngine.ruleDescription)
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundStyle(.secondary)
                 }
@@ -187,7 +187,7 @@ private struct OverviewSettingsPage: View {
                 StatusMetricCard(title: "Keyboard", value: temp(sensorManager.displayedKeyboard), icon: "keyboard", tint: Brand.tierColor(for: sensorManager.displayedKeyboard))
                 StatusMetricCard(title: "Battery", value: temp(sensorManager.displayedBattery), icon: "battery.75", tint: Brand.tierColor(for: sensorManager.displayedBattery))
                 StatusMetricCard(title: "Fan 0", value: sensorManager.monitor.fan0.map { "\($0) RPM" } ?? "-", icon: "fan", tint: fanController.isManualMode ? Brand.warm : Brand.primary)
-                StatusMetricCard(title: "Power", value: watts(sensorManager.systemWatts), icon: "bolt.fill", tint: Brand.warm)
+                StatusMetricCard(title: "Est. power", value: watts(sensorManager.systemWatts), icon: "bolt.fill", tint: Brand.warm)
             }
 
             GlassCard(cornerRadius: 16, padding: 14) {
@@ -196,19 +196,18 @@ private struct OverviewSettingsPage: View {
                         Label("Active Profile", systemImage: profileEngine.activeProfile.sfSymbol)
                             .font(.system(size: 15, weight: .semibold, design: .rounded))
                         Spacer()
-                        Text(profileEngine.ruleOverrideProfile == nil ? "Manual selection" : "App rule override")
+                        Text(profileEngine.ruleDescription)
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .foregroundStyle(.secondary)
                     }
 
-                    FanCurveChart(curve: profileEngine.activeProfile.curve, currentTemp: sensorManager.displayedCPU)
-                        .frame(height: 150)
+                    ActiveProfileDetail()
 
                     HStack(spacing: 8) {
-                        ForEach(FanProfile.allBuiltIn) { profile in
+                        ForEach(sensorManager.isFanless ? [FanProfile.auto] : FanProfile.quickProfiles) { profile in
                             ProfilePill(
                                 profile: profile,
-                                isSelected: profileEngine.selectedProfile.id == profile.id && profileEngine.ruleOverrideProfile == nil,
+                                isSelected: profileEngine.activeProfile.id == profile.id,
                                 action: { profileEngine.switchProfile(profile) }
                             )
                         }
@@ -228,8 +227,8 @@ private struct OverviewSettingsPage: View {
     }
 
 
-    private func watts(_ value: Float) -> String {
-        value > 0 ? String(format: "%.1f W", value) : "-"
+    private func watts(_ value: Float?) -> String {
+        value.map { String(format: "%.1f W", $0) } ?? "-"
     }
 }
 
@@ -348,8 +347,10 @@ private struct ProfilesSettingsPage: View {
                 }
             }
 
+            Text("Stock leaves cooling to macOS. Adaptive also watches power and CPU temperature and suggests Performance during sustained load. Neither uses an editable curve.")
+                .font(.callout).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
-                ForEach(FanProfile.allBuiltIn) { profile in
+                ForEach(FanProfile.allBuiltIn.filter { !$0.usesAutomaticFanControl }) { profile in
                     ProfileCard(
                         profile: profile,
                         isActive: profileEngine.activeProfile.id == profile.id,
@@ -425,6 +426,8 @@ private struct ProfilesSettingsPage: View {
 }
 
 private struct AppRulesSettingsPage: View {
+    @Environment(ProfileEngine.self) private var profileEngine
+    @Environment(SensorManager.self) private var sensors
     @Environment(ChillSettingsStore.self) private var settingsStore
     @Environment(AppMonitor.self) private var appMonitor
 
@@ -437,6 +440,10 @@ private struct AppRulesSettingsPage: View {
                 Text("Rules")
                     .font(.system(size: 16, weight: .semibold, design: .rounded))
                 Spacer()
+                if profileEngine.rulesPaused {
+                    Text("Rules paused").foregroundStyle(.secondary)
+                    Button("Resume rules") { profileEngine.resumeRules() }
+                }
                 Button(action: { isAddingRule = true }) {
                     Label("Add Rule", systemImage: "plus")
                 }
@@ -466,7 +473,7 @@ private struct AppRulesSettingsPage: View {
         }
         .sheet(isPresented: $isAddingRule) {
             NewAppRuleView(
-                profiles: settingsStore.allProfiles,
+                profiles: sensors.isFanless ? [.auto] : settingsStore.allProfiles,
                 existingRules: settingsStore.appRules,
                 onSave: saveRule
             )
@@ -474,7 +481,7 @@ private struct AppRulesSettingsPage: View {
         .sheet(item: $editingRule) { rule in
             NewAppRuleView(
                 existingRule: rule,
-                profiles: settingsStore.allProfiles,
+                profiles: sensors.isFanless ? [.auto] : settingsStore.allProfiles,
                 existingRules: settingsStore.appRules,
                 onSave: saveRule
             )
@@ -491,8 +498,6 @@ private struct DiagnosticsSettingsPage: View {
     @Environment(SensorManager.self) private var sensors
     @Environment(FanController.self) private var fanController
     @Environment(ProfileEngine.self) private var profileEngine
-
-    @State private var resetMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -513,10 +518,11 @@ private struct DiagnosticsSettingsPage: View {
 
                     HStack(spacing: 10) {
                         Button {
-                            fanController.setAutoMode { success in
-                                profileEngine.switchProfile(.auto)
-                                resetMessage = success ? "Fans returned to Auto." : "Could not reach helper."
-                            }
+                            let alreadyAutomatic = profileEngine.activeProfile.usesAutomaticFanControl
+                            profileEngine.switchProfile(.auto)
+                            // The applier handles manual → Stock. Allow an explicit
+                            // recovery retry even if Stock was already selected.
+                            if alreadyAutomatic { fanController.setAutoMode { _ in } }
                         } label: {
                             Label("Reset Fans to Auto", systemImage: "arrow.counterclockwise")
                         }
@@ -530,11 +536,9 @@ private struct DiagnosticsSettingsPage: View {
                         }
                     }
 
-                    if let resetMessage {
-                        Text(resetMessage)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(fanController.controlStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

@@ -15,7 +15,11 @@ final class SensorManager {
     private static let logger = Logger(subsystem: ChillConstants.appBundleID, category: "Sensors")
     private weak var fanController: FanController?
     private var timer: Timer?
-    private var readInFlight = false
+    @ObservationIgnored private var readInFlight = false
+    @ObservationIgnored private var wakeGeneration: UInt64 = 0
+    @ObservationIgnored private var lastSample: Date?
+    @ObservationIgnored private var powerSource: () -> AdaptiveDetector.Source = { .unknown }
+    @ObservationIgnored private var detector = AdaptiveDetector()
     @ObservationIgnored private var uiUpdatesEnabled = false
 
     // MARK: - Published Values
@@ -33,7 +37,6 @@ final class SensorManager {
     @ObservationIgnored private var rawCPUTemp: Float = 0
     @ObservationIgnored private var rawGPUTemp: Float = 0
     @ObservationIgnored private var rawBatteryTemp: Float = 0
-    @ObservationIgnored private var rawSystemWatts: Float = 0
     @ObservationIgnored private var rawFanCount: Int = 2
     @ObservationIgnored private var rawIsThrottling: Bool = false
     @ObservationIgnored private var rawLastUpdate: Date?
@@ -70,10 +73,8 @@ final class SensorManager {
         get { observeRevision(); return rawBatteryTemp }
         set { rawBatteryTemp = newValue; publishRevision() }
     }
-    var systemWatts: Float {
-        get { observeRevision(); return rawSystemWatts }
-        set { rawSystemWatts = newValue; publishRevision() }
-    }
+    var systemWatts: Float? { monitor.watts }
+    var adaptiveState: AdaptiveDetector.State { observeRevision(); return detector.state }
     var fanCount: Int {
         get { observeRevision(); return rawFanCount }
         set { rawFanCount = newValue; publishRevision() }
@@ -112,7 +113,8 @@ final class SensorManager {
 
     /// Inject the FanController used for XPC-mediated SMC reads.
     /// Must be called once at startup before polling produces values.
-    func attach(fanController: FanController) {
+    func attach(fanController: FanController, powerSource: @escaping () -> AdaptiveDetector.Source) {
+        self.powerSource = powerSource
         self.fanController = fanController
         if timer == nil {
             startPolling()
@@ -145,14 +147,49 @@ final class SensorManager {
         timer = nil
     }
 
+    func recordMonitoring(_ readings: [String: Float], source: AdaptiveDetector.Source, at date: Date) {
+        snapshot = MonitorSnapshot(readings)
+        recent.record(readings, snapshot: snapshot, at: date)
+        detector.record(snapshot, source: source, at: date)
+        lastSample = date
+    }
+
+    /// Invalidate only the display and advisory inputs. Never generate a curve event.
+    func didWake() {
+        wakeGeneration &+= 1
+        invalidateMonitoring()
+    }
+
+    func invalidateMonitoring(at date: Date = Date()) {
+        recordMonitoring([:], source: .unknown, at: date)
+        lastSample = nil
+        if uiUpdatesEnabled { publishRevision() }
+        NotificationCenter.default.post(name: .chillMonitorUnavailable, object: self)
+    }
+
     private func updateReadings() {
+        let started = Date()
+        if let sample = lastSample, started.timeIntervalSince(sample) >= 6 {
+            invalidateMonitoring(at: started)
+        } else if lastSample == nil, readInFlight, uiUpdatesEnabled {
+            // A stalled helper shouldn't freeze the independent power-flow view.
+            publishRevision()
+        }
+        // Keep one outstanding XPC read even when the display goes stale.
         guard let fanController, !readInFlight else { return }
         readInFlight = true
+        let generation = wakeGeneration
+        let source = powerSource()
         fanController.readSensors { [weak self] readings in
             guard let self else { return }
             self.readInFlight = false
-            self.snapshot = MonitorSnapshot(readings)
-            self.recent.record(readings, snapshot: self.snapshot, at: Date())
+            guard generation == self.wakeGeneration else { return }
+            let now = Date()
+            guard (0..<6).contains(now.timeIntervalSince(started)) else {
+                self.invalidateMonitoring(at: now)
+                return
+            }
+            self.recordMonitoring(readings, source: source == self.powerSource() ? source : .unknown, at: now)
             if let v = readings[SMCKey.fanActual0] { self.rawFan0RPM = v }
             if let v = readings[SMCKey.fanActual1] { self.rawFan1RPM = v }
             if let v = readings[SMCKey.fanMax0], v.isFinite, (1_000...20_000).contains(v) {
@@ -165,9 +202,6 @@ final class SensorManager {
             self.rawCPUTemp = self.acceptedTemperature(readings[SMCKey.cpuComplex], current: self.rawCPUTemp)
             self.rawGPUTemp = self.acceptedTemperature(readings[SMCKey.gpuDie], current: self.rawGPUTemp)
             self.rawBatteryTemp = self.acceptedTemperature(readings[SMCKey.batteryTemp], current: self.rawBatteryTemp)
-            if let watts = readings[SMCKey.systemWatts], watts.isFinite, watts >= 0 {
-                self.rawSystemWatts = watts
-            }
             self.updateFanCount(from: readings)
             self.rawIsThrottling = self.rawCPUTemp > 95
             if readings.isEmpty {

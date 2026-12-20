@@ -57,7 +57,7 @@ struct OnboardingView: View {
     private var profilesStep: some View {
         stepScaffold(symbol: "slider.horizontal.3", title: "Pick a profile", subtitle: "Tap one to try it, switch any time from the menu bar") {
             VStack(spacing: 10) {
-                ForEach(FanProfile.allBuiltIn, id: \.id) { profile in
+                ForEach(sensorManager.isFanless ? [FanProfile.auto] : FanProfile.quickProfiles, id: \.id) { profile in
                     profileRow(profile)
                 }
             }
@@ -202,7 +202,8 @@ struct OnboardingView: View {
     }
 
     private static let descriptions: [String: String] = [
-        "Auto": "Hands off. Let macOS manage the fans.",
+        "Stock": "Let macOS manage the fans.",
+        "Adaptive": "Suggest cooling after sustained load. Fans stay on Auto.",
         "Chill 4°": "Apple's curve, shifted 4°C earlier.",
         "Chill 8°": "Cooler still, shifted 8°C earlier.",
         "Performance": "Aggressive ramp for sustained loads.",

@@ -52,6 +52,7 @@ struct FanProfile: Codable, Identifiable, Hashable {
 
     private enum BuiltInID {
         static let auto = UUID(uuidString: "10000000-0000-0000-0000-000000000001")!
+        static let adaptive = UUID(uuidString: "10000000-0000-0000-0000-000000000002")!
         static let chill4 = UUID(uuidString: "10000000-0000-0000-0000-000000000004")!
         static let chill8 = UUID(uuidString: "10000000-0000-0000-0000-000000000008")!
         static let performance = UUID(uuidString: "10000000-0000-0000-0000-0000000000FF")!
@@ -89,12 +90,18 @@ struct FanProfile: Codable, Identifiable, Hashable {
     static var auto: FanProfile {
         FanProfile(
             id: BuiltInID.auto,
-            name: "Auto",
+            name: "Stock",
             sfSymbol: "leaf.fill",
             primarySensor: SMCKey.cpuComplex,
             curve: autoCurve,
             isBuiltIn: true
         )
+    }
+
+    /// Uses the same system control as Stock. The detector only supplies text.
+    static var adaptive: FanProfile {
+        FanProfile(id: BuiltInID.adaptive, name: "Adaptive", sfSymbol: "waveform.path.ecg",
+                   curve: [], isBuiltIn: true)
     }
 
     /// Chill 4° - Apple-default curve shifted 4°C earlier
@@ -146,14 +153,19 @@ struct FanProfile: Codable, Identifiable, Hashable {
         )
     }
 
-    var usesAutomaticFanControl: Bool { id == BuiltInID.auto }
+    var isAdaptive: Bool { id == BuiltInID.adaptive }
+    var usesAutomaticFanControl: Bool { id == BuiltInID.auto || isAdaptive }
     var usesMaximumFanSpeed: Bool { id == BuiltInID.maximum }
 
     // MARK: - Persistence
 
+    static var quickProfiles: [FanProfile] {
+        [.auto, .adaptive, .performance, .maximum]
+    }
+
     /// Load all built-in profiles
     static var allBuiltIn: [FanProfile] {
-        [.auto, .chill4, .chill8, .performance, .maximum]
+        [.auto, .adaptive, .chill4, .chill8, .performance, .maximum]
     }
 
     /// Load a profile by ID

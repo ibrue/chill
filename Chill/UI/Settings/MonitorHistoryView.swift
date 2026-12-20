@@ -18,7 +18,7 @@ struct MonitorHistoryView: View {
             let samples = history.samples.filter { $0.date >= cutoff }
             VStack(alignment: .leading, spacing: 14) {
                 if history.stale(at: now) {
-                    Label("No fresh readings for at least 10 seconds.", systemImage: "exclamationmark.triangle")
+                    Label("No fresh temperatures or fan speeds for at least 10 seconds.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Brand.warm)
                 }
                 GlassCard(cornerRadius: 16, padding: 14) {
@@ -28,6 +28,9 @@ struct MonitorHistoryView: View {
                                 Text(item.rawValue).tag(item)
                             }
                         }.pickerStyle(.segmented).labelsHidden()
+                        if metric == .power {
+                            Text("Estimated system power in watts").font(.caption).foregroundStyle(.secondary)
+                        }
                         graph(samples, from: cutoff, to: now)
                             .frame(height: 156)
                     }
@@ -79,7 +82,7 @@ struct MonitorHistoryView: View {
 
     private func formatted(_ value: Double?, _ item: Metric) -> String {
         guard let value else { return "—" }
-        return String(format: item.unit == "RPM" ? "%.0f RPM" : "%.1f °C", value)
+        return String(format: item.unit == "RPM" ? "%.0f" : "%.1f", value) + " " + item.unit
     }
 
     private func copyReport(_ history: MonitorHistory, now: Date) {

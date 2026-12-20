@@ -1,0 +1,13 @@
+#!/bin/bash
+# Offline only. No app, XPC connection, live probe or power-setting changes.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p .build/monitoring
+export CLANG_MODULE_CACHE_PATH="$PWD/.build/monitoring/cache"
+swiftc Shared/SMCKeys.swift Chill/Models/MonitorSnapshot.swift Scripts/monitor_tests.swift -o .build/monitoring/monitor
+.build/monitoring/monitor
+swiftc Shared/SMCKeys.swift Chill/Models/Monitor{History,Snapshot}.swift Scripts/history_tests.swift -o .build/monitoring/history
+.build/monitoring/history
+swift Scripts/monitor_probe.swift --self-test
+swiftc Shared/*.swift Chill/Models/*.swift Chill/Core/{ChillSettingsStore,FanController,ProfileApplier,ProfileEngine,SensorManager}.swift Scripts/adaptive_tests.swift -o .build/monitoring/adaptive
+.build/monitoring/adaptive

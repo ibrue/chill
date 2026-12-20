@@ -15,6 +15,7 @@ struct SettingsView: View {
 
     enum SettingsTab: String, CaseIterable, Hashable {
         case overview = "Overview"
+        case history = "History"
         case general = "General"
         case profiles = "Profiles"
         case appRules = "App Rules"
@@ -23,6 +24,7 @@ struct SettingsView: View {
         var icon: String {
             switch self {
             case .overview: return "gauge.with.dots.needle.67percent"
+            case .history: return "chart.xyaxis.line"
             case .general: return "slider.horizontal.3"
             case .profiles: return "fan.fill"
             case .appRules: return "app.connected.to.app.below.fill"
@@ -105,6 +107,8 @@ struct SettingsView: View {
                 switch selectedTab {
                 case .overview:
                     OverviewSettingsPage()
+                case .history:
+                    MonitorHistoryView()
                 case .general:
                     GeneralSettingsPage()
                 case .profiles:
@@ -133,6 +137,7 @@ struct SettingsView: View {
     private var headerSubtitle: String {
         switch selectedTab {
         case .overview: return "Live thermal state and quick profile switching."
+        case .history: return "Raw readings from the past ten minutes. History stays in memory until you export it."
         case .general: return "Menu bar behavior, startup, and everyday preferences."
         case .profiles: return "Preview built-ins and tune custom fan curves."
         case .appRules: return "Automatically switch profiles when specific apps are active."

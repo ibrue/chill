@@ -88,6 +88,13 @@ final class SensorManager {
     }
 
     @ObservationIgnored private var snapshot = MonitorSnapshot()
+    @ObservationIgnored private var recent = MonitorHistory()
+    var history: MonitorHistory { observeRevision(); return recent }
+    func resetPeaks() {
+        recent.resetPeaks()
+        publishRevision()
+    }
+
     var monitor: MonitorSnapshot { observeRevision(); return snapshot }
     var isFanless: Bool { monitor.count == 0 }
     var displayedCPU: Float { monitor.temperatures.contains(SMCKey.cpuComplex) ? cpuTemp : 0 }
@@ -145,6 +152,7 @@ final class SensorManager {
             guard let self else { return }
             self.readInFlight = false
             self.snapshot = MonitorSnapshot(readings)
+            self.recent.record(readings, snapshot: self.snapshot, at: Date())
             if let v = readings[SMCKey.fanActual0] { self.rawFan0RPM = v }
             if let v = readings[SMCKey.fanActual1] { self.rawFan1RPM = v }
             if let v = readings[SMCKey.fanMax0], v.isFinite, (1_000...20_000).contains(v) {

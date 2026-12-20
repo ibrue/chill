@@ -177,11 +177,11 @@ private struct OverviewSettingsPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
-                StatusMetricCard(title: "CPU", value: temp(sensorManager.cpuTemp), icon: "cpu", tint: Brand.tierColor(for: sensorManager.cpuTemp))
-                StatusMetricCard(title: "GPU", value: temp(sensorManager.gpuTemp), icon: "memorychip", tint: Brand.tierColor(for: sensorManager.gpuTemp))
-                StatusMetricCard(title: "Keyboard", value: temp(sensorManager.keyboardTemp), icon: "keyboard", tint: Brand.tierColor(for: sensorManager.keyboardTemp))
-                StatusMetricCard(title: "Battery", value: temp(sensorManager.batteryTemp), icon: "battery.75", tint: Brand.tierColor(for: sensorManager.batteryTemp))
-                StatusMetricCard(title: "Fan 0", value: rpm(sensorManager.fan0RPM), icon: "fan", tint: fanController.isManualMode ? Brand.warm : Brand.primary)
+                StatusMetricCard(title: "CPU", value: temp(sensorManager.displayedCPU), icon: "cpu", tint: Brand.tierColor(for: sensorManager.displayedCPU))
+                StatusMetricCard(title: "GPU", value: temp(sensorManager.displayedGPU), icon: "memorychip", tint: Brand.tierColor(for: sensorManager.displayedGPU))
+                StatusMetricCard(title: "Keyboard", value: temp(sensorManager.displayedKeyboard), icon: "keyboard", tint: Brand.tierColor(for: sensorManager.displayedKeyboard))
+                StatusMetricCard(title: "Battery", value: temp(sensorManager.displayedBattery), icon: "battery.75", tint: Brand.tierColor(for: sensorManager.displayedBattery))
+                StatusMetricCard(title: "Fan 0", value: sensorManager.monitor.fan0.map { "\($0) RPM" } ?? "-", icon: "fan", tint: fanController.isManualMode ? Brand.warm : Brand.primary)
                 StatusMetricCard(title: "Power", value: watts(sensorManager.systemWatts), icon: "bolt.fill", tint: Brand.warm)
             }
 
@@ -196,7 +196,7 @@ private struct OverviewSettingsPage: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    FanCurveChart(curve: profileEngine.activeProfile.curve, currentTemp: sensorManager.cpuTemp)
+                    FanCurveChart(curve: profileEngine.activeProfile.curve, currentTemp: sensorManager.displayedCPU)
                         .frame(height: 150)
 
                     HStack(spacing: 8) {
@@ -222,9 +222,6 @@ private struct OverviewSettingsPage: View {
         value > 0 ? "\(Int(value.rounded()))°C" : "-"
     }
 
-    private func rpm(_ value: Float) -> String {
-        value > 0 ? "\(Int(value.rounded())) RPM" : "-"
-    }
 
     private func watts(_ value: Float) -> String {
         value > 0 ? String(format: "%.1f W", value) : "-"
@@ -467,6 +464,7 @@ private struct AppRulesSettingsPage: View {
 }
 
 private struct DiagnosticsSettingsPage: View {
+    @Environment(SensorManager.self) private var sensors
     @Environment(FanController.self) private var fanController
     @Environment(ProfileEngine.self) private var profileEngine
 
@@ -479,6 +477,8 @@ private struct DiagnosticsSettingsPage: View {
                     SettingsSectionTitle(icon: "info.circle.fill", title: "About Chill", detail: Brand.tagline)
                     InfoRow(label: "Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")
                     InfoRow(label: "Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "Debug")
+                    InfoRow(label: "Temperatures", value: sensors.monitor.temperatures.isEmpty ? "Unavailable" : "\(sensors.monitor.temperatures.count) of 4")
+                    InfoRow(label: "Fan speeds", value: sensors.monitor.fanStatus)
                     InfoRow(label: "Bundle", value: Bundle.main.bundleIdentifier ?? ChillConstants.appBundleID)
                 }
             }

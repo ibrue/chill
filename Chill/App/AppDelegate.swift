@@ -284,6 +284,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         guard statusObservers.isEmpty else { return }
         let center = NotificationCenter.default
         statusObservers = [
+            center.addObserver(forName: .chillMonitorUnavailable, object: sensorManager, queue: .main) { [weak self] _ in
+                self?.scheduleStatusItemUpdate()
+            },
             center.addObserver(forName: .chillSensorReadingsDidUpdate, object: sensorManager, queue: .main) { [weak self] _ in
                 self?.scheduleStatusItemUpdate()
             },
@@ -328,12 +331,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         case .iconOnly:
             title = ""
         case .temperature:
-            title = sensorManager.cpuTemp > 0 ? "\(Int(sensorManager.cpuTemp.rounded()))°" : "-°"
+            title = sensorManager.displayedCPU > 0 ? "\(Int(sensorManager.displayedCPU.rounded()))°" : "-°"
         case .rpm:
-            title = sensorManager.fan0RPM > 0 ? "\(Int(sensorManager.fan0RPM.rounded()))" : "-"
+            title = sensorManager.monitor.fan0.map(String.init) ?? "-"
         case .temperatureAndRPM:
-            let temp = sensorManager.cpuTemp > 0 ? "\(Int(sensorManager.cpuTemp.rounded()))°" : "-°"
-            let rpm = sensorManager.fan0RPM > 0 ? "\(Int(sensorManager.fan0RPM.rounded()))" : "-"
+            let temp = sensorManager.displayedCPU > 0 ? "\(Int(sensorManager.displayedCPU.rounded()))°" : "-°"
+            let rpm = sensorManager.monitor.fan0.map(String.init) ?? "-"
             title = "\(temp) \(rpm)"
         }
         if button.title != title {

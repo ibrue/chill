@@ -3,14 +3,13 @@ import Observation
 import OSLog
 
 extension Notification.Name {
+    static let chillMonitorUnavailable = Notification.Name("com.chill.monitor-unavailable")
     static let chillSensorReadingsDidUpdate = Notification.Name("com.chill.sensor-readings-did-update")
 }
 
 /// Manages real-time SMC sensor readings.
 ///
-/// All reads go through the helper via XPC. On Apple Silicon the AppleSMC
-/// IOConnectCallStructMethod path returns kIOReturnBadArgument from a user
-/// process, so a root-side reader is required.
+/// Monitoring uses the helper's XPC connection.
 @Observable
 final class SensorManager {
     private static let logger = Logger(subsystem: ChillConstants.appBundleID, category: "Sensors")
@@ -88,10 +87,13 @@ final class SensorManager {
         set { rawLastUpdate = newValue; publishRevision() }
     }
 
-    /// True once we've confirmed this Mac reports no controllable fans (e.g. a
-    /// fanless MacBook Air). Gated on `lastUpdate` so the UI never flashes the
-    /// fanless state before the first reading arrives.
-    var isFanless: Bool { lastUpdate != nil && fanCount == 0 }
+    @ObservationIgnored private var snapshot = MonitorSnapshot()
+    var monitor: MonitorSnapshot { observeRevision(); return snapshot }
+    var isFanless: Bool { monitor.count == 0 }
+    var displayedCPU: Float { monitor.temperatures.contains(SMCKey.cpuComplex) ? cpuTemp : 0 }
+    var displayedGPU: Float { monitor.temperatures.contains(SMCKey.gpuDie) ? gpuTemp : 0 }
+    var displayedKeyboard: Float { monitor.temperatures.contains(SMCKey.keyboardTemp) ? keyboardTemp : 0 }
+    var displayedBattery: Float { monitor.temperatures.contains(SMCKey.batteryTemp) ? batteryTemp : 0 }
 
     // MARK: - Lifecycle
 
@@ -142,6 +144,7 @@ final class SensorManager {
         fanController.readSensors { [weak self] readings in
             guard let self else { return }
             self.readInFlight = false
+            self.snapshot = MonitorSnapshot(readings)
             if let v = readings[SMCKey.fanActual0] { self.rawFan0RPM = v }
             if let v = readings[SMCKey.fanActual1] { self.rawFan1RPM = v }
             if let v = readings[SMCKey.fanMax0], v.isFinite, (1_000...20_000).contains(v) {
@@ -159,7 +162,10 @@ final class SensorManager {
             }
             self.updateFanCount(from: readings)
             self.rawIsThrottling = self.rawCPUTemp > 95
-            if !readings.isEmpty {
+            if readings.isEmpty {
+                if self.uiUpdatesEnabled { self.publishRevision() }
+                NotificationCenter.default.post(name: .chillMonitorUnavailable, object: self)
+            } else {
                 self.rawLastUpdate = Date()
                 if self.uiUpdatesEnabled {
                     self.publishRevision()

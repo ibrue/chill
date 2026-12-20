@@ -89,7 +89,7 @@ struct PopoverView: View {
 
                 FanCurveChart(
                     curve: profileEngine.activeProfile.curve,
-                    currentTemp: sensorManager.cpuTemp
+                    currentTemp: sensorManager.displayedCPU
                 )
             }
         }
@@ -98,10 +98,10 @@ struct PopoverView: View {
     private var nowChip: some View {
         HStack(spacing: 4) {
             Circle()
-                .fill(Brand.tierColor(for: sensorManager.cpuTemp))
+                .fill(Brand.tierColor(for: sensorManager.displayedCPU))
                 .frame(width: 6, height: 6)
-            Text(sensorManager.cpuTemp > 0
-                 ? String(format: "%.0f°C", sensorManager.cpuTemp)
+            Text(sensorManager.displayedCPU > 0
+                 ? String(format: "%.0f°C", sensorManager.displayedCPU)
                  : "-")
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .monospacedDigit()
@@ -113,10 +113,10 @@ struct PopoverView: View {
 
     private var sensorRow: some View {
         HStack(spacing: 8) {
-            TempPill(icon: "cpu",        temp: sensorManager.cpuTemp,      label: "CPU")
-            TempPill(icon: "memorychip", temp: sensorManager.gpuTemp,      label: "GPU")
-            TempPill(icon: "keyboard",   temp: sensorManager.keyboardTemp, label: "Kbd")
-            TempPill(icon: "battery.75", temp: sensorManager.batteryTemp,  label: "Bat")
+            TempPill(icon: "cpu",        temp: sensorManager.displayedCPU,      label: "CPU")
+            TempPill(icon: "memorychip", temp: sensorManager.displayedGPU,      label: "GPU")
+            TempPill(icon: "keyboard",   temp: sensorManager.displayedKeyboard, label: "Kbd")
+            TempPill(icon: "battery.75", temp: sensorManager.displayedBattery,  label: "Bat")
         }
     }
 
@@ -126,13 +126,13 @@ struct PopoverView: View {
                 HStack(spacing: 14) {
                     FanReadout(
                         fanIndex: 0,
-                        rpm: Int(sensorManager.fan0RPM),
+                        rpm: sensorManager.monitor.fan0,
                         isManual: fanController.isManualMode
                     )
-                    if sensorManager.fanCount > 1 {
+                    if sensorManager.monitor.count == 2 {
                         FanReadout(
                             fanIndex: 1,
-                            rpm: Int(sensorManager.fan1RPM),
+                            rpm: sensorManager.monitor.fan1,
                             isManual: fanController.isManualMode
                         )
                     }

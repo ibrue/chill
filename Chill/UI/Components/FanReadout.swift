@@ -4,7 +4,7 @@ import SwiftUI
 /// popover now that FanCurveChart carries the visual weight.
 struct FanReadout: View {
     let fanIndex: Int
-    let rpm: Int
+    let rpm: Int?
     let isManual: Bool
 
     var body: some View {
@@ -17,10 +17,10 @@ struct FanReadout: View {
                 Text("Fan \(fanIndex)")
                     .font(.system(size: 10, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
-                Text(rpm > 0 ? "\(rpm)" : "-")
+                Text(rpm.map(String.init) ?? "-")
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .contentTransition(.numericText(value: Double(rpm)))
+                    .contentTransition(.numericText(value: Double(rpm ?? 0)))
             }
 
             Spacer(minLength: 0)

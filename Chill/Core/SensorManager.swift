@@ -1,5 +1,10 @@
 import Foundation
 import Observation
+import OSLog
+
+extension Notification.Name {
+    static let chillSensorReadingsDidUpdate = Notification.Name("com.chill.sensor-readings-did-update")
+}
 
 /// Manages real-time SMC sensor readings.
 ///
@@ -8,21 +13,80 @@ import Observation
 /// process, so a root-side reader is required.
 @Observable
 final class SensorManager {
+    private static let logger = Logger(subsystem: ChillConstants.appBundleID, category: "Sensors")
     private weak var fanController: FanController?
     private var timer: Timer?
+    private var readInFlight = false
+    @ObservationIgnored private var uiUpdatesEnabled = false
 
     // MARK: - Published Values
 
-    var fan0RPM: Float = 0
-    var fan1RPM: Float = 0
-    var keyboardTemp: Float = 0
-    var cpuTemp: Float = 0
-    var gpuTemp: Float = 0
-    var batteryTemp: Float = 0
-    var systemWatts: Float = 0
-    var fanCount: Int = 2
-    var isThrottling: Bool = false
-    var lastUpdate: Date?
+    /// All sensor getters depend on one revision, so a completed poll causes at
+    /// most one SwiftUI update. The raw values keep changing while UI is hidden;
+    /// the revision only advances while a popover/window is actually visible.
+    private(set) var sensorRevision: UInt64 = 0
+
+    @ObservationIgnored private var rawFan0RPM: Float = 0
+    @ObservationIgnored private var rawFan1RPM: Float = 0
+    @ObservationIgnored private var rawFan0MaxRPM: Float = 6500
+    @ObservationIgnored private var rawFan1MaxRPM: Float = 6500
+    @ObservationIgnored private var rawKeyboardTemp: Float = 0
+    @ObservationIgnored private var rawCPUTemp: Float = 0
+    @ObservationIgnored private var rawGPUTemp: Float = 0
+    @ObservationIgnored private var rawBatteryTemp: Float = 0
+    @ObservationIgnored private var rawSystemWatts: Float = 0
+    @ObservationIgnored private var rawFanCount: Int = 2
+    @ObservationIgnored private var rawIsThrottling: Bool = false
+    @ObservationIgnored private var rawLastUpdate: Date?
+
+    var fan0RPM: Float {
+        get { observeRevision(); return rawFan0RPM }
+        set { rawFan0RPM = newValue; publishRevision() }
+    }
+    var fan1RPM: Float {
+        get { observeRevision(); return rawFan1RPM }
+        set { rawFan1RPM = newValue; publishRevision() }
+    }
+    var fan0MaxRPM: Float {
+        get { observeRevision(); return rawFan0MaxRPM }
+        set { rawFan0MaxRPM = newValue; publishRevision() }
+    }
+    var fan1MaxRPM: Float {
+        get { observeRevision(); return rawFan1MaxRPM }
+        set { rawFan1MaxRPM = newValue; publishRevision() }
+    }
+    var keyboardTemp: Float {
+        get { observeRevision(); return rawKeyboardTemp }
+        set { rawKeyboardTemp = newValue; publishRevision() }
+    }
+    var cpuTemp: Float {
+        get { observeRevision(); return rawCPUTemp }
+        set { rawCPUTemp = newValue; publishRevision() }
+    }
+    var gpuTemp: Float {
+        get { observeRevision(); return rawGPUTemp }
+        set { rawGPUTemp = newValue; publishRevision() }
+    }
+    var batteryTemp: Float {
+        get { observeRevision(); return rawBatteryTemp }
+        set { rawBatteryTemp = newValue; publishRevision() }
+    }
+    var systemWatts: Float {
+        get { observeRevision(); return rawSystemWatts }
+        set { rawSystemWatts = newValue; publishRevision() }
+    }
+    var fanCount: Int {
+        get { observeRevision(); return rawFanCount }
+        set { rawFanCount = newValue; publishRevision() }
+    }
+    var isThrottling: Bool {
+        get { observeRevision(); return rawIsThrottling }
+        set { rawIsThrottling = newValue; publishRevision() }
+    }
+    var lastUpdate: Date? {
+        get { observeRevision(); return rawLastUpdate }
+        set { rawLastUpdate = newValue; publishRevision() }
+    }
 
     /// True once we've confirmed this Mac reports no controllable fans (e.g. a
     /// fanless MacBook Air). Gated on `lastUpdate` so the UI never flashes the
@@ -46,12 +110,24 @@ final class SensorManager {
         }
     }
 
+    /// Keep control/monitoring data fresh at all times, but only invalidate the
+    /// SwiftUI hierarchy while there are visible Chill pixels to redraw.
+    func setUIUpdatesEnabled(_ enabled: Bool) {
+        guard uiUpdatesEnabled != enabled else { return }
+        uiUpdatesEnabled = enabled
+        Self.logger.info("SwiftUI sensor updates \(enabled ? "enabled" : "disabled")")
+        if enabled {
+            publishRevision()
+        }
+    }
+
     // MARK: - Polling
 
     private func startPolling() {
         timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             self?.updateReadings()
         }
+        timer?.tolerance = 0.25
         updateReadings()
     }
 
@@ -61,21 +137,35 @@ final class SensorManager {
     }
 
     private func updateReadings() {
-        guard let fanController else { return }
+        guard let fanController, !readInFlight else { return }
+        readInFlight = true
         fanController.readSensors { [weak self] readings in
             guard let self else { return }
-            if let v = readings[SMCKey.fanActual0] { self.fan0RPM = v }
-            if let v = readings[SMCKey.fanActual1] { self.fan1RPM = v }
-            self.keyboardTemp = self.acceptedTemperature(readings[SMCKey.keyboardTemp], current: self.keyboardTemp)
-            self.cpuTemp = self.acceptedTemperature(readings[SMCKey.cpuComplex], current: self.cpuTemp)
-            self.gpuTemp = self.acceptedTemperature(readings[SMCKey.gpuDie], current: self.gpuTemp)
-            self.batteryTemp = self.acceptedTemperature(readings[SMCKey.batteryTemp], current: self.batteryTemp)
+            self.readInFlight = false
+            if let v = readings[SMCKey.fanActual0] { self.rawFan0RPM = v }
+            if let v = readings[SMCKey.fanActual1] { self.rawFan1RPM = v }
+            if let v = readings[SMCKey.fanMax0], v.isFinite, (1_000...20_000).contains(v) {
+                self.rawFan0MaxRPM = v
+            }
+            if let v = readings[SMCKey.fanMax1], v.isFinite, (1_000...20_000).contains(v) {
+                self.rawFan1MaxRPM = v
+            }
+            self.rawKeyboardTemp = self.acceptedTemperature(readings[SMCKey.keyboardTemp], current: self.rawKeyboardTemp)
+            self.rawCPUTemp = self.acceptedTemperature(readings[SMCKey.cpuComplex], current: self.rawCPUTemp)
+            self.rawGPUTemp = self.acceptedTemperature(readings[SMCKey.gpuDie], current: self.rawGPUTemp)
+            self.rawBatteryTemp = self.acceptedTemperature(readings[SMCKey.batteryTemp], current: self.rawBatteryTemp)
             if let watts = readings[SMCKey.systemWatts], watts.isFinite, watts >= 0 {
-                self.systemWatts = watts
+                self.rawSystemWatts = watts
             }
             self.updateFanCount(from: readings)
-            self.isThrottling = self.cpuTemp > 95
-            if !readings.isEmpty { self.lastUpdate = Date() }
+            self.rawIsThrottling = self.rawCPUTemp > 95
+            if !readings.isEmpty {
+                self.rawLastUpdate = Date()
+                if self.uiUpdatesEnabled {
+                    self.publishRevision()
+                }
+                NotificationCenter.default.post(name: .chillSensorReadingsDidUpdate, object: self)
+            }
         }
     }
 
@@ -86,11 +176,19 @@ final class SensorManager {
     private func updateFanCount(from readings: [String: Float]) {
         guard !readings.isEmpty else { return }
         if let reported = readings[SMCKey.fanCount], reported.isFinite, (0...8).contains(reported) {
-            fanCount = Int(reported)
+            rawFanCount = Int(reported)
         } else {
-            fanCount = (readings[SMCKey.fanActual0] != nil ? 1 : 0)
-                     + (readings[SMCKey.fanActual1] != nil ? 1 : 0)
+            rawFanCount = (readings[SMCKey.fanActual0] != nil ? 1 : 0)
+                        + (readings[SMCKey.fanActual1] != nil ? 1 : 0)
         }
+    }
+
+    private func observeRevision() {
+        _ = sensorRevision
+    }
+
+    private func publishRevision() {
+        sensorRevision &+= 1
     }
 
     private func acceptedTemperature(_ candidate: Float?, current: Float) -> Float {

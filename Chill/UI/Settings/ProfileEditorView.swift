@@ -212,6 +212,7 @@ struct ProfileEditorView: View {
         ("snowflake", "Chill"),
         ("snowflake.fill", "Deep Chill"),
         ("bolt.fill", "Performance"),
+        ("fan.fill", "Max"),
         ("gauge.with.dots.needle.67percent", "Gauge"),
     ]
 

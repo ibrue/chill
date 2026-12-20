@@ -13,9 +13,5 @@
 		<key>com.chill.helper</key>
 		<true/>
 	</dict>
-	<key>StandardOutPath</key>
-	<string>/var/log/com.chill.helper.log</string>
-	<key>StandardErrorPath</key>
-	<string>/var/log/com.chill.helper.log</string>
 </dict>
 </plist>

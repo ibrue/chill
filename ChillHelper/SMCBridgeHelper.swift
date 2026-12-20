@@ -1,5 +1,21 @@
 import Foundation
 import IOKit
+import OSLog
+
+protocol SMCBridgeAccess: AnyObject {
+    func readFloat(key: String) -> Float?
+    func writeFloat(key: String, value: Float) -> Bool
+    func readUInt8(key: String) -> UInt8?
+    func writeUInt8(key: String, value: UInt8) -> Bool
+}
+
+extension SMCBridge: SMCBridgeAccess {}
+
+enum UnlockMaintenanceResult {
+    case maintained
+    case recovered
+    case failed
+}
 
 /// Helper wrapper around SMCBridge for privileged operations (runs as root).
 /// Handles fan control state machine and Ftst maintenance.
@@ -9,9 +25,14 @@ import IOKit
 /// at a sane size - the previous version produced ~13M lines of repeated
 /// "SMC unlocked" output.
 class SMCBridgeHelper {
-    private let smc = SMCBridge()
+    private static let logger = Logger(subsystem: ChillConstants.helperBundleID, category: "FanControl")
+    private let smc: SMCBridgeAccess
     private var unlockedLogged = false
     private var unlockFailureLogged = false
+
+    init(smc: SMCBridgeAccess = SMCBridge()) {
+        self.smc = smc
+    }
 
     // MARK: - Unlock Management
 
@@ -31,13 +52,13 @@ class SMCBridgeHelper {
         }
         if success {
             if !unlockedLogged {
-                print("[SMCHelper] SMC unlocked (Ftst=1)")
+                Self.logger.info("SMC unlocked (Ftst=1)")
                 unlockedLogged = true
             }
             unlockFailureLogged = false
         } else {
             if !unlockFailureLogged {
-                print("[SMCHelper] Failed to unlock SMC after retries")
+                Self.logger.error("Failed to unlock SMC after retries")
                 unlockFailureLogged = true
             }
             unlockedLogged = false
@@ -47,19 +68,22 @@ class SMCBridgeHelper {
 
     /// Repeated unlock from the maintain loop. Silent on success, logs once
     /// per failure transition. This is what the 150ms timer calls.
-    func maintainUnlock() {
+    func maintainUnlock() -> UnlockMaintenanceResult {
+        let wasFailing = unlockFailureLogged
         let success = smc.writeUInt8(key: SMCKey.ftst, value: 1)
         if success {
-            if unlockFailureLogged {
-                print("[SMCHelper] SMC unlock recovered")
+            if wasFailing {
+                Self.logger.info("SMC unlock recovered")
             }
             unlockedLogged = true
             unlockFailureLogged = false
+            return wasFailing ? .recovered : .maintained
         } else {
             if !unlockFailureLogged {
-                print("[SMCHelper] Failed to maintain SMC unlock")
+                Self.logger.error("Failed to maintain SMC unlock")
                 unlockFailureLogged = true
             }
+            return .failed
         }
     }
 
@@ -79,10 +103,10 @@ class SMCBridgeHelper {
             }
         }
         if success {
-            print("[SMCHelper] SMC control released (Ftst=0)")
+            Self.logger.info("SMC control released (Ftst=0)")
             unlockedLogged = false
         } else {
-            print("[SMCHelper] WARNING: failed to release SMC control (Ftst=0) after retries")
+            Self.logger.fault("Failed to release SMC control (Ftst=0) after retries")
         }
         return success
     }
@@ -96,14 +120,24 @@ class SMCBridgeHelper {
         let targetKey = fanIndex == 0 ? SMCKey.fanTarget0 : SMCKey.fanTarget1
 
         guard smc.writeUInt8(key: modeKey, value: 1) else {
-            print("[SMCHelper] Failed to set fan \(fanIndex) mode")
+            Self.logger.error("Failed to set fan \(fanIndex) mode")
             return false
         }
         guard smc.writeFloat(key: targetKey, value: targetRPM) else {
-            print("[SMCHelper] Failed to set fan \(fanIndex) target RPM")
+            Self.logger.error("Failed to set fan \(fanIndex) target RPM")
             return false
         }
-        print("[SMCHelper] Set fan \(fanIndex) to manual mode, target=\(targetRPM) RPM")
+        Self.logger.info("Fan \(fanIndex) entered manual mode")
+        return true
+    }
+
+    /// Update an already-manual fan without redundantly writing its mode key.
+    func updateTarget(fanIndex: Int, targetRPM: Float) -> Bool {
+        let targetKey = fanIndex == 0 ? SMCKey.fanTarget0 : SMCKey.fanTarget1
+        guard smc.writeFloat(key: targetKey, value: targetRPM) else {
+            Self.logger.error("Failed to update fan \(fanIndex) target RPM")
+            return false
+        }
         return true
     }
 
@@ -115,15 +149,24 @@ class SMCBridgeHelper {
         return smc.writeFloat(key: targetKey, value: targetRPM)
     }
 
+    /// Whether the SMC currently reports this fan in manual mode. A write can
+    /// return KERN_SUCCESS without sticking, and thermalmonitord can reclaim a
+    /// fan at any time, so the readback is the only trustworthy signal.
+    func isManual(fanIndex: Int) -> Bool? {
+        let modeKey = fanIndex == 0 ? SMCKey.fanMode0 : SMCKey.fanMode1
+        guard let mode = smc.readUInt8(key: modeKey) else { return nil }
+        return mode == 1
+    }
+
     /// Return a single fan to auto mode.
     @discardableResult
     func setAutoMode(fanIndex: Int) -> Bool {
         let modeKey = fanIndex == 0 ? SMCKey.fanMode0 : SMCKey.fanMode1
         guard smc.writeUInt8(key: modeKey, value: 0) else {
-            print("[SMCHelper] Failed to set fan \(fanIndex) to auto")
+            Self.logger.error("Failed to set fan \(fanIndex) to auto")
             return false
         }
-        print("[SMCHelper] Set fan \(fanIndex) to auto mode")
+        Self.logger.info("Fan \(fanIndex) returned to auto mode")
         return true
     }
 

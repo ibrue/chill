@@ -129,7 +129,7 @@ You should see output like:
 Check the helper log:
 
 ```bash
-tail -f /var/log/com.chill.helper.log
+log stream --level info --predicate 'subsystem == "com.chill.helper"'
 ```
 
 ## Troubleshooting Build Issues
@@ -164,7 +164,7 @@ sudo launchctl load /Library/LaunchDaemons/com.chill.helper.plist
 ### Fans not responding
 1. Check helper is running: `sudo launchctl list | grep com.chill`
 2. Check permissions: `ls -la /Library/PrivilegedHelperTools/com.chill.helper` (should be `-r-xr-xr-x`)
-3. Check log: `sudo tail /var/log/com.chill.helper.log`
+3. Check logs: `log show --last 10m --predicate 'subsystem == "com.chill.helper"'`
 
 ### Temperature readings are zero
 Sensor keys may vary by Mac model. Edit `SMCKeys.swift` and check sensor values:
@@ -199,8 +199,8 @@ rm -rf /Applications/Chill.app
 
 - The app uses ~5-10 MB of memory at idle
 - Sensor polling is every 2 seconds (configurable)
-- Helper maintains SMC lock with 150ms refresh (required for stability)
-- No impact on battery life when on battery power (fans controlled locally)
+- Helper maintains the SMC lock with a 150ms refresh and cached key metadata
+- Power/profile/menu updates are event-driven to minimize idle wakeups
 
 ## Code Architecture
 

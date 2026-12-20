@@ -1,6 +1,10 @@
 import Foundation
 import Observation
 
+extension Notification.Name {
+    static let chillActiveProfileDidChange = Notification.Name("com.chill.active-profile-did-change")
+}
+
 /// Manages fan profiles and target RPM computation
 @Observable
 final class ProfileEngine {
@@ -87,12 +91,21 @@ final class ProfileEngine {
 
     /// Switch active profile
     func switchProfile(_ profile: FanProfile) {
+        let previousID = activeProfile.id
         selectedProfile = profile
         lastRPMDecreaseTime = Date()
+        notifyIfActiveProfileChanged(from: previousID)
     }
 
     func applyRuleOverride(_ profile: FanProfile?) {
+        let previousID = activeProfile.id
         ruleOverrideProfile = profile
         lastRPMDecreaseTime = Date()
+        notifyIfActiveProfileChanged(from: previousID)
+    }
+
+    private func notifyIfActiveProfileChanged(from previousID: UUID) {
+        guard activeProfile.id != previousID else { return }
+        NotificationCenter.default.post(name: .chillActiveProfileDidChange, object: self)
     }
 }

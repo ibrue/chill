@@ -7,7 +7,8 @@ A beautiful, minimal menu bar app for controlling Apple Silicon Mac fans via SMC
 - **Auto Profile**: System manages fans automatically
 - **Chill 4°**: Apple-default CPU curve shifted 4°C earlier
 - **Chill 8°**: Apple-default CPU curve shifted 8°C earlier
-- **Performance**: Maximum cooling for sustained workloads
+- **Performance**: Aggressive cooling curve for sustained workloads
+- **Max**: Pins each fan to its hardware-reported maximum RPM
 - **App Rules**: Automatically switch profiles when specific apps launch
 - **Real-time Monitoring**: Temperature, RPM, power draw
 - **Liquid Glass UI**: Modern glassmorphism on macOS 14+

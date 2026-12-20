@@ -110,7 +110,7 @@ Chill/
 
 ---
 
-## Four Built-in Fan Profiles (in FanProfile.swift)
+## Five Built-in Fan Profiles (in FanProfile.swift)
 
 | Profile     | Primary Sensor | Philosophy |
 |-------------|---------------|------------|
@@ -118,6 +118,7 @@ Chill/
 | Chill 4°    | TCXC          | Apple-default curve shifted 4°C earlier |
 | Chill 8°    | TCXC          | Apple-default curve shifted 8°C earlier |
 | Performance | TCXC          | Aggressive ramp, prevent throttle |
+| Max         | TCXC          | Hold each fan at its hardware-reported maximum |
 
 The Chill offset profiles are derived from the Auto curve in `FanProfile.swift` with `shifted(_:by:)`, so their semantics stay tied to the Apple-default reference curve.
 

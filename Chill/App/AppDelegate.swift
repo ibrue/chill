@@ -8,7 +8,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     private var onboardingWindow: NSWindow?
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
-    private var statusUpdateTimer: Timer?
+    private var statusObservers: [NSObjectProtocol] = []
+    private var statusUpdateWorkItem: DispatchWorkItem?
+    private var lastStatusUpdate = Date.distantPast
+    private let statusUpdateInterval: TimeInterval = 10
+    private lazy var statusImage = NSImage(
+        systemSymbolName: "thermometer.snowflake",
+        accessibilityDescription: "Chill"
+    )
 
     // Core objects owned by AppDelegate - injected into SwiftUI environment
     let settingsStore = ChillSettingsStore()
@@ -30,7 +37,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
         setupMenuBar()
-        setupPopover()
         _ = appMonitor
 
         // Wire sensor reads through the helper, and start the profile->fan loop.
@@ -44,7 +50,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        statusUpdateTimer?.invalidate()
+        let center = NotificationCenter.default
+        statusObservers.forEach(center.removeObserver)
+        statusObservers.removeAll()
+        statusUpdateWorkItem?.cancel()
+        statusUpdateWorkItem = nil
         // Release fan control on quit so the helper doesn't pin manual mode.
         profileApplier.stop()
         let group = DispatchGroup()
@@ -59,14 +69,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
         if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: "thermometer.snowflake", accessibilityDescription: "Chill")
+            button.image = statusImage
             button.action = #selector(togglePopover(_:))
             button.target = self
         }
         updateStatusItem()
     }
 
-    private func setupPopover() {
+    /// Build the SwiftUI hierarchy only while the popover is visible. Keeping an
+    /// NSHostingController alive after the popover closes makes Observation
+    /// continue rendering every sensor update, even though no pixels are on
+    /// screen.
+    private func makePopover() -> NSPopover {
         let popoverView = PopoverView(onOpenSettings: { [weak self] in
             self?.showSettingsWindow()
         })
@@ -77,21 +91,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
             .environment(powerMonitor)
             .environment(updateController)
 
-        popover = NSPopover()
-        popover?.behavior = .transient
-        popover?.delegate = self
-        popover?.contentViewController = NSHostingController(rootView: popoverView)
-        popover?.contentSize = NSSize(width: 320, height: 480)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.delegate = self
+        // Type-erase the root so popoverDidClose can replace it with EmptyView,
+        // explicitly severing every Observation subscription before AppKit
+        // caches or releases its transient popover window.
+        popover.contentViewController = NSHostingController(rootView: AnyView(popoverView))
+        popover.contentSize = NSSize(width: 320, height: 480)
+        self.popover = popover
+        return popover
     }
 
     @objc func togglePopover(_ sender: Any?) {
-        guard let button = statusItem?.button, let popover else { return }
+        guard let button = statusItem?.button else { return }
 
-        if popover.isShown {
+        if popover?.isShown == true {
             closePopover(sender)
         } else {
+            let popover = popover ?? makePopover()
             NSApplication.shared.activate()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            refreshSensorUIState()
             startEventMonitoring()
         }
     }
@@ -102,6 +123,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
 
         if let settingsWindow {
             settingsWindow.makeKeyAndOrderFront(nil)
+            refreshSensorUIState()
             return
         }
 
@@ -127,6 +149,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         window.delegate = self
         settingsWindow = window
         window.makeKeyAndOrderFront(nil)
+        refreshSensorUIState()
     }
 
     // MARK: - Onboarding
@@ -165,6 +188,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
         window.makeKeyAndOrderFront(nil)
+        refreshSensorUIState()
     }
 
     private func completeOnboarding() {
@@ -218,6 +242,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
 
     func popoverDidClose(_ notification: Notification) {
         stopEventMonitoring()
+        guard let closedPopover = notification.object as? NSPopover else { return }
+        // Tear down the hosting graph so hidden views stop observing the
+        // two-second sensor stream and scheduling SwiftUI animations.
+        if let hostingController = closedPopover.contentViewController as? NSHostingController<AnyView> {
+            hostingController.rootView = AnyView(EmptyView())
+            hostingController.view.removeFromSuperview()
+            hostingController.view = NSView()
+        }
+        closedPopover.contentViewController = nil
+        closedPopover.delegate = nil
+        if popover === closedPopover {
+            popover = nil
+        }
+        refreshSensorUIState()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -232,32 +270,74 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
             onboardingWindow = nil
             NSApplication.shared.setActivationPolicy(.accessory)
         }
+        refreshSensorUIState()
+    }
+
+    private func refreshSensorUIState() {
+        let hasVisibleUI = popover?.isShown == true
+            || settingsWindow?.isVisible == true
+            || onboardingWindow?.isVisible == true
+        sensorManager.setUIUpdatesEnabled(hasVisibleUI)
     }
 
     private func startStatusUpdates() {
-        statusUpdateTimer?.invalidate()
-        statusUpdateTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        guard statusObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        statusObservers = [
+            center.addObserver(forName: .chillSensorReadingsDidUpdate, object: sensorManager, queue: .main) { [weak self] _ in
+                self?.scheduleStatusItemUpdate()
+            },
+            center.addObserver(forName: .chillMenuBarDisplayModeDidChange, object: settingsStore, queue: .main) { [weak self] _ in
+                self?.updateStatusItem()
+            },
+        ]
+        updateStatusItem()
+    }
+
+    /// Menu-bar text does not need to relayout the system status bar at the
+    /// two-second control cadence. Coalesce it independently while retaining
+    /// the faster sensor stream for fan safety and visible Chill windows.
+    private func scheduleStatusItemUpdate() {
+        guard settingsStore.menuBarDisplayMode != .iconOnly else { return }
+        let delay = statusUpdateInterval - Date().timeIntervalSince(lastStatusUpdate)
+        guard delay > 0 else {
+            updateStatusItem()
+            return
+        }
+        guard statusUpdateWorkItem == nil else { return }
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.statusUpdateWorkItem = nil
             self?.updateStatusItem()
         }
-        updateStatusItem()
+        statusUpdateWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
-        button.image = NSImage(systemSymbolName: "thermometer.snowflake", accessibilityDescription: "Chill")
-        button.imagePosition = settingsStore.menuBarDisplayMode == .iconOnly ? .imageOnly : .imageLeft
+        statusUpdateWorkItem?.cancel()
+        statusUpdateWorkItem = nil
+        lastStatusUpdate = Date()
+        let imagePosition: NSControl.ImagePosition = settingsStore.menuBarDisplayMode == .iconOnly ? .imageOnly : .imageLeft
+        if button.imagePosition != imagePosition {
+            button.imagePosition = imagePosition
+        }
 
+        let title: String
         switch settingsStore.menuBarDisplayMode {
         case .iconOnly:
-            button.title = ""
+            title = ""
         case .temperature:
-            button.title = sensorManager.cpuTemp > 0 ? "\(Int(sensorManager.cpuTemp.rounded()))°" : "-°"
+            title = sensorManager.cpuTemp > 0 ? "\(Int(sensorManager.cpuTemp.rounded()))°" : "-°"
         case .rpm:
-            button.title = sensorManager.fan0RPM > 0 ? "\(Int(sensorManager.fan0RPM.rounded()))" : "-"
+            title = sensorManager.fan0RPM > 0 ? "\(Int(sensorManager.fan0RPM.rounded()))" : "-"
         case .temperatureAndRPM:
             let temp = sensorManager.cpuTemp > 0 ? "\(Int(sensorManager.cpuTemp.rounded()))°" : "-°"
             let rpm = sensorManager.fan0RPM > 0 ? "\(Int(sensorManager.fan0RPM.rounded()))" : "-"
-            button.title = "\(temp) \(rpm)"
+            title = "\(temp) \(rpm)"
+        }
+        if button.title != title {
+            button.title = title
         }
     }
 

@@ -206,6 +206,7 @@ struct OnboardingView: View {
         "Chill 4°": "Apple's curve, shifted 4°C earlier.",
         "Chill 8°": "Cooler still, shifted 8°C earlier.",
         "Performance": "Aggressive ramp for sustained loads.",
+        "Max": "Pins every fan to its hardware maximum.",
     ]
 }
 

@@ -1,13 +1,17 @@
-import SwiftUI
+import AppKit
 
 @main
-struct ChillApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-
-    var body: some Scene {
-        // Menu bar app - no main window
-        Settings {
-            EmptyView()
-        }
+@MainActor
+enum ChillApp {
+    static func main() {
+        // Chill owns its windows explicitly through AppDelegate. A SwiftUI App
+        // requires at least one permanent Scene; even `Settings { EmptyView() }`
+        // leaves an NSHostingView participating in display cycles forever.
+        // Starting with AppKit keeps SwiftUI completely absent while the menu
+        // popover/settings windows are closed.
+        let application = NSApplication.shared
+        let delegate = AppDelegate()
+        application.delegate = delegate
+        application.run()
     }
 }

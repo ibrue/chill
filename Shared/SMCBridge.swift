@@ -1,5 +1,6 @@
 import Foundation
 import IOKit
+import OSLog
 
 // MARK: - SMC Parameter Structure
 // Must match the kernel AppleSMC driver layout exactly.
@@ -63,16 +64,18 @@ struct SMCKeyInfoData {
     var dataAttributes: UInt8 = 0
 }
 
-// MARK: - Global Shared Instance
-
-let globalSMCBridge = SMCBridge()
-
 // MARK: - SMCBridge
 
 class SMCBridge {
+    private static let logger = Logger(subsystem: ChillConstants.helperBundleID, category: "SMC")
     private let queue = DispatchQueue(label: "com.chill.smc", qos: .userInitiated)
     private var connection: io_connect_t = 0
     private var isConnected = false
+    /// SMC key metadata is immutable for the lifetime of the AppleSMC service.
+    /// Caching it removes one IOKit round-trip from every subsequent read/write.
+    private var keyInfoCache: [String: SMCKeyInfoData] = [:]
+    private var loggedInfoFailures: Set<String> = []
+    private var loggedReadFailures: Set<String> = []
 
     private static let kSMCHandleYPCEvent: UInt32 = 2
 
@@ -99,18 +102,18 @@ class SMCBridge {
                 IOServiceMatching("AppleSMC")
             )
             guard service != IO_OBJECT_NULL else {
-                print("[SMC] AppleSMC service not found")
+                Self.logger.error("AppleSMC service not found")
                 return
             }
             let kr = IOServiceOpen(service, mach_task_self_, 0, &connection)
             IOObjectRelease(service)
             guard kr == KERN_SUCCESS else {
-                print("[SMC] IOServiceOpen failed: \(kr)")
+                Self.logger.error("IOServiceOpen failed: \(kr)")
                 return
             }
             isConnected = true
             let structSize = MemoryLayout<SMCParamStruct>.size
-            print("[SMC] Connected to AppleSMC (struct size: \(structSize) bytes)")
+            Self.logger.info("Connected to AppleSMC (struct size: \(structSize) bytes)")
         }
     }
 
@@ -139,38 +142,54 @@ class SMCBridge {
         }
     }
 
+    /// Must be called from `queue`.
+    private func keyInfo(for key: String) -> SMCKeyInfoData? {
+        if let cached = keyInfoCache[key] {
+            return cached
+        }
+
+        var infoParam = SMCParamStruct()
+        infoParam.key = fourCharCode(key)
+        infoParam.data8 = SMCCommand.getKeyInfo.rawValue
+
+        let result = callSMC(&infoParam)
+        guard result == KERN_SUCCESS else {
+            if loggedInfoFailures.insert(key).inserted {
+                Self.logger.debug("SMC key unavailable: \(key, privacy: .public) (0x\(String(UInt32(bitPattern: result), radix: 16), privacy: .public))")
+            }
+            return nil
+        }
+
+        loggedInfoFailures.remove(key)
+        keyInfoCache[key] = infoParam.keyInfo
+        return infoParam.keyInfo
+    }
+
     // MARK: - Read
 
     private func readSMC(key: String) -> SMCParamStruct? {
         return queue.sync {
             guard isConnected else {
-                print("[SMC] readSMC(\(key)): not connected")
+                Self.logger.error("Cannot read \(key, privacy: .public): AppleSMC is not connected")
                 return nil
             }
 
-            // Step 1: Get key info
-            var infoParam = SMCParamStruct()
-            infoParam.key = fourCharCode(key)
-            infoParam.data8 = SMCCommand.getKeyInfo.rawValue
+            guard let keyInfo = keyInfo(for: key) else { return nil }
 
-            let infoKR = callSMC(&infoParam)
-            guard infoKR == KERN_SUCCESS else {
-                print("[SMC] getKeyInfo('\(key)') failed: 0x\(String(infoKR, radix: 16))")
-                return nil
-            }
-
-            // Step 2: Read key value
             var readParam = SMCParamStruct()
             readParam.key = fourCharCode(key)
-            readParam.keyInfo = infoParam.keyInfo
+            readParam.keyInfo = keyInfo
             readParam.data8 = SMCCommand.readKey.rawValue
 
             let readKR = callSMC(&readParam)
             guard readKR == KERN_SUCCESS else {
-                print("[SMC] readKey('\(key)') failed: 0x\(String(readKR, radix: 16))")
+                if loggedReadFailures.insert(key).inserted {
+                    Self.logger.error("SMC read failed for \(key, privacy: .public): 0x\(String(UInt32(bitPattern: readKR), radix: 16), privacy: .public)")
+                }
                 return nil
             }
 
+            loggedReadFailures.remove(key)
             return readParam
         }
     }
@@ -180,16 +199,11 @@ class SMCBridge {
     private func writeSMC(key: String, bytes: [UInt8]) -> Bool {
         return queue.sync {
             guard isConnected else { return false }
-
-            var infoParam = SMCParamStruct()
-            infoParam.key = fourCharCode(key)
-            infoParam.data8 = SMCCommand.getKeyInfo.rawValue
-
-            guard callSMC(&infoParam) == KERN_SUCCESS else { return false }
+            guard let keyInfo = keyInfo(for: key) else { return false }
 
             var writeParam = SMCParamStruct()
             writeParam.key = fourCharCode(key)
-            writeParam.keyInfo = infoParam.keyInfo
+            writeParam.keyInfo = keyInfo
             writeParam.data8 = SMCCommand.writeKey.rawValue
             writeParam.setBytesArray(bytes)
 
@@ -198,7 +212,7 @@ class SMCBridge {
                 // Surface the real status so "writes succeed" can be trusted.
                 // 0xe00002c2 = NotPrivileged, 0x84 = key not found, 0x82 = bad
                 // command (SMC still in system mode), 0xe00002c2/0x2bc = bad arg.
-                print("[SMC] writeKey('\(key)') failed: 0x\(String(UInt32(bitPattern: kr), radix: 16))")
+                Self.logger.error("SMC write failed for \(key, privacy: .public): 0x\(String(UInt32(bitPattern: kr), radix: 16), privacy: .public)")
             }
             return kr == KERN_SUCCESS
         }

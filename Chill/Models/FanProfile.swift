@@ -55,6 +55,7 @@ struct FanProfile: Codable, Identifiable, Hashable {
         static let chill4 = UUID(uuidString: "10000000-0000-0000-0000-000000000004")!
         static let chill8 = UUID(uuidString: "10000000-0000-0000-0000-000000000008")!
         static let performance = UUID(uuidString: "10000000-0000-0000-0000-0000000000FF")!
+        static let maximum = UUID(uuidString: "10000000-0000-0000-0000-0000000000AA")!
     }
 
     private static let autoCurve = [
@@ -70,6 +71,14 @@ struct FanProfile: Codable, Identifiable, Hashable {
         TempCurvePoint(temp: 60, rpmPercent: 0.80),
         TempCurvePoint(temp: 75, rpmPercent: 0.95),
         TempCurvePoint(temp: 85, rpmPercent: 1.00),
+    ]
+
+    /// A flat 100% curve. ProfileApplier scales this against each fan's own
+    /// F*Mx value, so dual-fan Macs can run both fans at their real maxima even
+    /// when those maxima differ.
+    private static let maximumCurve = [
+        TempCurvePoint(temp: 25, rpmPercent: 1.0),
+        TempCurvePoint(temp: 105, rpmPercent: 1.0),
     ]
 
     private static func shifted(_ base: [TempCurvePoint], by offsetC: Float) -> [TempCurvePoint] {
@@ -124,11 +133,27 @@ struct FanProfile: Codable, Identifiable, Hashable {
         )
     }
 
+    /// Max - pin every available fan to its hardware-reported maximum RPM.
+    static var maximum: FanProfile {
+        FanProfile(
+            id: BuiltInID.maximum,
+            name: "Max",
+            sfSymbol: "fan.fill",
+            primarySensor: SMCKey.cpuComplex,
+            curve: maximumCurve,
+            hysteresisDegrees: 0,
+            isBuiltIn: true
+        )
+    }
+
+    var usesAutomaticFanControl: Bool { id == BuiltInID.auto }
+    var usesMaximumFanSpeed: Bool { id == BuiltInID.maximum }
+
     // MARK: - Persistence
 
     /// Load all built-in profiles
     static var allBuiltIn: [FanProfile] {
-        [.auto, .chill4, .chill8, .performance]
+        [.auto, .chill4, .chill8, .performance, .maximum]
     }
 
     /// Load a profile by ID

@@ -56,9 +56,9 @@ case "$1" in
 esac
 SHIM
 
-# chown/chmod/pkill/pgrep/id/open: log and return a controllable (default 0) code
+# chown/chmod/pkill/rm/pgrep/id/open: log and return a controllable (default 0) code
 # without touching the real system.
-for cmd in chown chmod pkill open; do
+for cmd in chown chmod pkill rm open; do
     cat > "$SHIM_BIN/$cmd" <<SHIM
 #!/bin/bash
 echo "$cmd \$*" >> "\$SHIM_LOG"
@@ -162,6 +162,7 @@ run_script "$PREINSTALL"  ok "preinstall / reinstall (already loaded)" SHIM_PRIN
 run_script "$POSTINSTALL" ok "postinstall / clean install"           SHIM_BOOTSTRAP_RC=0 SHIM_PRINT_RC=0
 run_script "$POSTINSTALL" ok "postinstall / bootstrap returns 5"     SHIM_BOOTSTRAP_RC=5 SHIM_LOAD_RC=1 SHIM_PRINT_RC=0
 run_script "$POSTINSTALL" ok "postinstall / reinstall"              SHIM_BOOTOUT_RC=0 SHIM_BOOTSTRAP_RC=5 SHIM_LOAD_RC=1 SHIM_PRINT_RC=0
+run_script "$POSTINSTALL" ok "postinstall / legacy log cleanup fails" SHIM_rm_RC=1 SHIM_BOOTSTRAP_RC=0 SHIM_PRINT_RC=0
 run_script "$POSTINSTALL" ok "postinstall / daemon won't load"      SHIM_BOOTSTRAP_RC=5 SHIM_LOAD_RC=1 SHIM_PRINT_RC=1
 echo
 

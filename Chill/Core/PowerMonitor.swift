@@ -5,7 +5,7 @@ import IOKit.ps
 /// Monitors power state and suggests profiles
 @Observable
 final class PowerMonitor {
-    private var timer: Timer?
+    private var notificationSource: CFRunLoopSource?
 
     var isOnAC: Bool = false
     var batteryPercent: Int = 100
@@ -15,30 +15,38 @@ final class PowerMonitor {
     // MARK: - Lifecycle
 
     init() {
-        startPolling()
+        startMonitoring()
     }
 
     deinit {
-        stopPolling()
+        stopMonitoring()
     }
 
-    // MARK: - Polling
+    // MARK: - Event monitoring
 
-    private func startPolling() {
-        timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
-            self?.updatePowerStatus()
+    private func startMonitoring() {
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        if let unmanagedSource = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let monitor = Unmanaged<PowerMonitor>.fromOpaque(context).takeUnretainedValue()
+            monitor.updatePowerStatus()
+        }, context) {
+            let source = unmanagedSource.takeRetainedValue()
+            notificationSource = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         }
-        // Initial update
+
         updatePowerStatus()
     }
 
-    private func stopPolling() {
-        timer?.invalidate()
-        timer = nil
+    private func stopMonitoring() {
+        guard let notificationSource else { return }
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), notificationSource, .commonModes)
+        self.notificationSource = nil
     }
 
     private func updatePowerStatus() {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
 
             // IOPSCopyPowerSourcesInfo returns Unmanaged<CFTypeRef>

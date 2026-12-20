@@ -183,6 +183,6 @@ open Chill/build/Release/Chill.app
 
 ## Debugging
 
-- Helper logs to `/var/log/com.chill.helper.log`
+- Helper uses bounded macOS unified logging under subsystem `com.chill.helper`
 - Monitor daemon: `sudo launchctl list | grep com.chill`
 - Restart helper: `sudo launchctl unload /Library/LaunchDaemons/com.chill.helper.plist && sudo launchctl load /Library/LaunchDaemons/com.chill.helper.plist`

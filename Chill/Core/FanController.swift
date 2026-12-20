@@ -1,11 +1,15 @@
 import Foundation
 import Observation
+import OSLog
 
 /// Manages XPC connection to ChillHelper for fan control
 @Observable
 final class FanController: NSObject {
+    private static let logger = Logger(subsystem: ChillConstants.appBundleID, category: "XPC")
     private var connection: NSXPCConnection?
-    private var reconnectTimer: Timer?
+    private var reconnectWorkItem: DispatchWorkItem?
+    private var reconnectDelay: TimeInterval = 3
+    private var isShuttingDown = false
 
     var isHelperConnected: Bool = false
     var isManualMode: Bool = false
@@ -25,46 +29,79 @@ final class FanController: NSObject {
     // MARK: - Connection Management
 
     func connect() {
+        isShuttingDown = false
+        establishConnection()
+    }
+
+    private func establishConnection() {
+        guard connection == nil else { return }
         let connection = NSXPCConnection(machServiceName: ChillConstants.helperMachServiceName, options: [])
 
         connection.remoteObjectInterface = NSXPCInterface(with: ChillXPCProtocol.self)
 
-        connection.invalidationHandler = { [weak self] in
-            DispatchQueue.main.async {
-                self?.isHelperConnected = false
-                self?.scheduleReconnect()
-            }
+        connection.invalidationHandler = { [weak self, weak connection] in
+            guard let connection else { return }
+            self?.connectionFailed(connection)
         }
 
-        connection.interruptionHandler = { [weak self] in
-            DispatchQueue.main.async {
-                self?.isHelperConnected = false
-                self?.scheduleReconnect()
-            }
+        connection.interruptionHandler = { [weak self, weak connection] in
+            guard let connection else { return }
+            self?.connectionFailed(connection)
         }
 
-        connection.resume()
         self.connection = connection
-        isHelperConnected = true
+        connection.resume()
+
+        // Resuming an NSXPCConnection does not prove the Mach service exists.
+        // Mark it connected only after a real round-trip succeeds.
+        guard let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] error in
+            Self.logger.error("XPC handshake failed: \(error.localizedDescription, privacy: .public)")
+            self?.connectionFailed(connection)
+        }) as? ChillXPCProtocol else {
+            connectionFailed(connection)
+            return
+        }
+        proxy.getStatus { [weak self] isManual, _, _ in
+            DispatchQueue.main.async {
+                guard let self, self.connection === connection else { return }
+                self.isHelperConnected = true
+                self.isManualMode = isManual
+                self.reconnectDelay = 3
+            }
+        }
     }
 
     func disconnect() {
-        reconnectTimer?.invalidate()
-        reconnectTimer = nil
+        isShuttingDown = true
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
         connection?.invalidate()
         connection = nil
         isHelperConnected = false
     }
 
-    private func scheduleReconnect() {
-        reconnectTimer?.invalidate()
-        reconnectTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
-            self?.connect()
-            if self?.isHelperConnected == true {
-                self?.reconnectTimer?.invalidate()
-                self?.reconnectTimer = nil
-            }
+    private func connectionFailed(_ failedConnection: NSXPCConnection) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.connection === failedConnection else { return }
+            self.connection = nil
+            self.isHelperConnected = false
+            failedConnection.invalidationHandler = nil
+            failedConnection.interruptionHandler = nil
+            failedConnection.invalidate()
+            self.scheduleReconnect()
         }
+    }
+
+    private func scheduleReconnect() {
+        guard !isShuttingDown, reconnectWorkItem == nil else { return }
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.reconnectWorkItem = nil
+            self.establishConnection()
+        }
+        reconnectWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + reconnectDelay, execute: workItem)
+        reconnectDelay = min(reconnectDelay * 2, 30)
     }
 
     // MARK: - Fan Control
@@ -72,11 +109,10 @@ final class FanController: NSObject {
     /// Set manual fan mode with target RPM
     func setFanMode(manual: Bool, fanIndex: Int = 0, targetRPM: Float, completion: @escaping (Bool) -> Void) {
         guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in
-            print("[FanController] XPC error: \(error)")
-            completion(false)
+            Self.logger.error("XPC fan command failed: \(error.localizedDescription, privacy: .public)")
+            DispatchQueue.main.async { completion(false) }
         }) as? ChillXPCProtocol else {
-            print("[FanController] Helper not connected")
-            completion(false)
+            DispatchQueue.main.async { completion(false) }
             return
         }
 
@@ -93,11 +129,10 @@ final class FanController: NSObject {
     /// Return to auto mode
     func setAutoMode(completion: @escaping (Bool) -> Void) {
         guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in
-            print("[FanController] XPC error: \(error)")
-            completion(false)
+            Self.logger.error("XPC auto-mode command failed: \(error.localizedDescription, privacy: .public)")
+            DispatchQueue.main.async { completion(false) }
         }) as? ChillXPCProtocol else {
-            print("[FanController] Helper not connected")
-            completion(false)
+            DispatchQueue.main.async { completion(false) }
             return
         }
 
@@ -115,10 +150,10 @@ final class FanController: NSObject {
     /// Read sensor values from helper
     func readSensors(completion: @escaping ([String: Float]) -> Void) {
         guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in
-            print("[FanController] XPC error: \(error)")
-            completion([:])
+            Self.logger.error("XPC sensor read failed: \(error.localizedDescription, privacy: .public)")
+            DispatchQueue.main.async { completion([:]) }
         }) as? ChillXPCProtocol else {
-            completion([:])
+            DispatchQueue.main.async { completion([:]) }
             return
         }
 
@@ -132,10 +167,10 @@ final class FanController: NSObject {
     /// Get current fan status
     func getStatus(completion: @escaping (Bool, Float, Float) -> Void) {
         guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in
-            print("[FanController] XPC error: \(error)")
-            completion(false, 0, 0)
+            Self.logger.error("XPC status read failed: \(error.localizedDescription, privacy: .public)")
+            DispatchQueue.main.async { completion(false, 0, 0) }
         }) as? ChillXPCProtocol else {
-            completion(false, 0, 0)
+            DispatchQueue.main.async { completion(false, 0, 0) }
             return
         }
 

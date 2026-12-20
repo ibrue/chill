@@ -1,6 +1,10 @@
 import Foundation
 import Observation
 
+extension Notification.Name {
+    static let chillMenuBarDisplayModeDidChange = Notification.Name("com.chill.menu-bar-display-mode-did-change")
+}
+
 enum MenuBarDisplayMode: String, Codable, CaseIterable, Identifiable {
     case iconOnly
     case temperature
@@ -35,6 +39,9 @@ final class ChillSettingsStore {
     var menuBarDisplayMode: MenuBarDisplayMode = .iconOnly {
         didSet {
             defaults.set(menuBarDisplayMode.rawValue, forKey: Key.menuBarDisplayMode)
+            if oldValue != menuBarDisplayMode {
+                NotificationCenter.default.post(name: .chillMenuBarDisplayModeDidChange, object: self)
+            }
         }
     }
 

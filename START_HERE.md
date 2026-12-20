@@ -6,7 +6,7 @@ Welcome to Chill, a complete macOS menu bar app for intelligent fan control on A
 
 Chill is a sophisticated fan control application that:
 - Displays real-time fan RPM and temperature via an arc gauge
-- Supports 4 intelligent profiles (Auto, Chill 4°, Chill 8°, Performance)
+- Supports 5 intelligent profiles (Auto, Chill 4°, Chill 8°, Performance, Max)
 - Automatically switches profiles when specific apps launch
 - Runs a privileged helper daemon that maintains SMC control
 - Provides a clean, modern glassmorphic UI
@@ -87,12 +87,13 @@ Chill uses a two-target architecture:
 
 **Why two targets?** This keeps the app simple and sandboxable while delegating privileged operations to a minimal daemon.
 
-## Four Built-in Profiles
+## Five Built-in Profiles
 
 1. **Auto** - System handles fan control (default)
 2. **Chill 4°** - Apple-default CPU curve shifted 4°C earlier
 3. **Chill 8°** - Apple-default CPU curve shifted 8°C earlier
-4. **Performance** - Maximum cooling for sustained loads
+4. **Performance** - Aggressive cooling curve for sustained loads
+5. **Max** - Pins each fan to its hardware-reported maximum RPM
 
 All profiles support:
 - Sensor selection (keyboard, CPU, GPU, etc.)
@@ -152,7 +153,7 @@ See **BUILD.md** for complete steps.
 
 ### View Helper Log
 ```bash
-tail -f /var/log/com.chill.helper.log
+log stream --level info --predicate 'subsystem == "com.chill.helper"'
 ```
 
 ### Verify Helper Running
@@ -164,7 +165,7 @@ sudo launchctl list | grep com.chill
 
 **Fans not responding?**
 1. Check helper is running: `sudo launchctl list | grep com.chill`
-2. Check log: `sudo tail /var/log/com.chill.helper.log`
+2. Check logs: `log show --last 10m --predicate 'subsystem == "com.chill.helper"'`
 3. Try: `sudo launchctl load /Library/LaunchDaemons/com.chill.helper.plist`
 
 **App crashes?**
@@ -194,8 +195,8 @@ sudo launchctl list | grep com.chill
 
 - ~5-10 MB memory at idle
 - 2-second sensor polling interval
-- 150ms SMC lock refresh (required for stability)
-- No battery impact on battery power (fans controlled locally)
+- 150ms SMC lock refresh with cached key metadata (required for stability)
+- Event-driven power/profile/menu updates minimize idle wakeups
 
 ## What's in Each File?
 
@@ -244,7 +245,7 @@ See **FILES.md** for complete details on all 40 files.
 ## Support
 
 For issues:
-1. Check logs: `tail -f /var/log/com.chill.helper.log`
+1. Check logs: `log stream --level info --predicate 'subsystem == "com.chill.helper"'`
 2. See STRUCTURE.md troubleshooting section
 3. See BUILD.md for common build issues
 4. See SMC_TECHNICAL.md for SMC-specific questions

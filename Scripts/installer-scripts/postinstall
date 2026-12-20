@@ -22,6 +22,7 @@ APP_PATH="/Applications/Chill.app"
 HELPER_PATH="/Library/PrivilegedHelperTools/com.chill.helper"
 HELPER_PLIST="/Library/LaunchDaemons/com.chill.helper.plist"
 HELPER_LABEL="com.chill.helper"
+LEGACY_HELPER_LOG="/var/log/com.chill.helper.log"
 
 # Ownership / permissions. The payload already installs these as root:wheel with
 # the right modes; this is belt-and-suspenders and is not allowed to fail.
@@ -33,6 +34,11 @@ chmod 644 "$HELPER_PLIST" 2>/dev/null || true
 # Tear down any previously-registered instance so bootstrap starts from a clean
 # slate. Harmless no-op when nothing is loaded.
 launchctl bootout "system/$HELPER_LABEL" 2>/dev/null || true
+
+# Versions through 1.0.1 redirected every successful fan update to this file,
+# which could grow by hundreds of MB. The helper now uses bounded unified
+# logging, so remove the exact obsolete file while the old daemon is stopped.
+rm -f "$LEGACY_HELPER_LOG" 2>/dev/null || true
 
 # Load the daemon. Treat a non-zero bootstrap as non-fatal and fall back to the
 # legacy loader; the authoritative check is `launchctl print` below.

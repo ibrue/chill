@@ -74,12 +74,14 @@ Chill/
 ├── Chill/                      ← Main app target only
 │   ├── App/
 │   │   ├── ChillApp.swift      ← @main, instantiates all @Observable objects
-│   │   └── AppDelegate.swift   ← NSStatusItem, NSPopover, menu bar icon
+│   │   ├── AppDelegate.swift   ← NSStatusItem, NSPopover, menu bar icon
+│   │   └── StatusMenu.swift    ← Right-click menu for the menu bar icon
 │   ├── Core/
 │   │   ├── SMC/                ← (empty — SMC files moved to Shared/)
 │   │   ├── SensorManager.swift ← 2s polling loop, publishes temp + RPM data
 │   │   ├── FanController.swift ← XPC client, sends commands to helper
 │   │   ├── ProfileEngine.swift ← Curve interpolation + hysteresis logic
+│   │   ├── AlertCenter.swift   ← Optional notifications (timing in Models/AlertPolicy.swift)
 │   │   ├── AppMonitor.swift    ← NSWorkspace observer, auto profile switching
 │   │   └── PowerMonitor.swift  ← IOPowerSources, battery/AC/wattage
 │   ├── Models/
@@ -179,7 +181,7 @@ Or run `./setup.sh` which does the same thing.
 - **Colors:** blue-green for cool temps, amber for warm, red for hot — interpolate smoothly
 - **Font:** SF Pro Rounded throughout (`Font.system(.rounded)`)
 - **Popover size:** 270pt wide, ~340pt tall
-- **Menu bar icon:** `thermometer.snowflake` SF Symbol, tinted based on current state
+- **Menu bar icon:** `MenuBarIcon` template image, drawn from `design/spinflake/menu-bar.svg`
 
 ---
 

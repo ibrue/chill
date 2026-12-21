@@ -23,6 +23,8 @@ See temperatures, fan speeds and power use from the menu bar. Leave cooling on m
 - **Chill 4° and 8°** start cooling earlier on the built-in curve
 - **Performance** uses a steeper fan curve for sustained workloads
 - **Max** requests each fan’s reported maximum RPM
+- **Timed Max** runs Max for 10, 30 or 60 minutes, then returns to your previous profile
+- **Alerts** can tell you when fan control stops or the CPU stays hot
 - **App Rules** switch profiles when specific apps launch
 - **Appearance** uses Liquid Glass on macOS 26 and native material fallbacks on earlier releases
 
@@ -65,6 +67,12 @@ Chill shows CPU temperature by default unless you already saved a display prefer
 Chill refreshes temperatures, fan speeds, power flow and the menu-bar readout every half second while the popup is open. Closing the popup returns monitoring to every two seconds, even with Settings open. macOS can refresh battery measurements less often. The live estimate can change between battery updates. Fan control, Adaptive and history keep their two-second schedule.
 
 Click Chill for Stock, Adaptive, Performance and Max. Use the **Fan profile** menu below the graph for Chill 4°, Chill 8°, custom curves and **Return to Stock**. Stock keeps the original Auto profile ID. Selecting Stock or Adaptive directly pauses enabled app rules until you choose **Resume rules**, even across relaunches. A rule that selects either profile still ends normally when you leave that app.
+
+Right-click or Control-click the menu bar icon to switch profiles, start a timed Max, open Settings or quit.
+
+**Timed Max** runs Max for 10, 30 or 60 minutes. Choose a time below the profile buttons while Max is selected, or use **Max For** in the right-click menu. It takes priority over app rules while it runs. When it ends, Chill returns to your selected profile or the app rule that applies then. If you had already selected Max, it returns to Stock. Choosing any profile cancels the timer. Time asleep counts, so a timer that ran out during sleep ends when the Mac wakes. An Auto Boost that the timer interrupted resumes afterwards unless the Mac slept.
+
+**Alerts** are off by default. Turn them on in **Settings → General** to get a notification when fan control fails or when the CPU stays at 95°C or above for 30 seconds. Chill sends at most one of each kind every ten minutes. Many Macs reach 95°C under heavy load, so the temperature alert does not mean something is broken.
 
 **Adaptive** starts on macOS Auto. It checks the latest CPU and GPU temperatures on each poll, even when power data is missing or slow to refresh. The popup flags heat at 95°C immediately or at 81°C across at least three polls spanning four seconds. These are Chill's response settings. The temperature tiles are smoothed, so a brief peak can trigger the indicator before it appears on a tile.
 
@@ -211,7 +219,7 @@ Chill sends fan commands through its privileged helper. The independent read-onl
 
 ## Branding
 
-The app icon, Settings artwork and site icon share an [editable three-blade C](design/airfoil/chill-icon.svg). Run `swift Scripts/render_app_icons.swift` to regenerate all ten catalog sizes, the two ChillMark images and `docs/icon.png`. Pass `.build/icons` as an argument for a catalog-only preview. The menu bar keeps its thermometer symbol.
+The app icon, Settings artwork and site icon share an [editable swept snowflake](design/spinflake/chill-icon.svg), with a [heavier drawing](design/spinflake/chill-icon-small.svg) for 16 and 32 pixels. Run `swift Scripts/render_app_icons.swift` to regenerate all ten catalog sizes, the ChillMark and menu bar images and `docs/icon.png`. Pass `.build/icons` as an argument for a catalog-only preview.
 
 ## Building Custom Profiles
 

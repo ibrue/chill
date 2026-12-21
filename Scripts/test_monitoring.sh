@@ -19,3 +19,5 @@ swiftc Shared/SMCKeys.swift Chill/Models/Monitor{History,Snapshot}.swift Scripts
 swift Scripts/monitor_probe.swift --self-test
 swiftc Shared/*.swift Chill/Models/*.swift Chill/Core/{AppEnergyReader,ChillSettingsStore,FanController,PowerMonitor,ProfileApplier,ProfileEngine,SensorManager}.swift Scripts/adaptive_tests.swift -o .build/monitoring/adaptive
 .build/monitoring/adaptive
+swiftc Shared/*.swift Chill/Models/*.swift Chill/Core/{AppEnergyReader,ChillSettingsStore,FanController,PowerMonitor,ProfileApplier,ProfileEngine,SensorManager}.swift Scripts/timed_max_tests.swift -o .build/monitoring/timed-max
+.build/monitoring/timed-max

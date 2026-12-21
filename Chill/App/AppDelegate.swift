@@ -10,10 +10,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
     private var statusObservers: [NSObjectProtocol] = []
-    private lazy var statusImage = NSImage(
-        systemSymbolName: "thermometer.snowflake",
-        accessibilityDescription: "Chill"
-    )
+    private lazy var statusImage: NSImage? = {
+        // Standalone builds may package the app without an asset catalog.
+        let image = NSImage(named: "MenuBarIcon")
+            ?? NSImage(systemSymbolName: "snowflake", accessibilityDescription: nil)
+        image?.isTemplate = true
+        image?.accessibilityDescription = "Chill"
+        return image
+    }()
 
     // Core objects owned by AppDelegate - injected into SwiftUI environment
     let settingsStore = ChillSettingsStore()
@@ -31,6 +35,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         sensorManager: sensorManager,
         profileEngine: profileEngine,
         fanController: fanController
+    )
+    private(set) lazy var alertCenter = AlertCenter(
+        settingsStore: settingsStore,
+        sensorManager: sensorManager,
+        profileEngine: profileEngine
+    )
+    private lazy var statusMenu = StatusMenu(
+        profileEngine: profileEngine,
+        settingsStore: settingsStore,
+        sensorManager: sensorManager,
+        openSettings: { [weak self] in self?.showSettingsWindow() }
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -50,6 +65,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
             self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil
         )
         profileApplier.start()
+        alertCenter.onOpen = { [weak self] in
+            guard let self, self.popover?.isShown != true else { return }
+            self.togglePopover(nil)
+        }
+        alertCenter.start()
         startStatusUpdates()
 
         if !settingsStore.hasCompletedOnboarding {
@@ -63,6 +83,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
 
     @objc private func didWake(_ notification: Notification) {
         sensorManager.didWake()
+        profileEngine.endTimedMaxIfDue()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -84,8 +105,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
 
         if let button = statusItem?.button {
             button.image = statusImage
-            button.action = #selector(togglePopover(_:))
+            button.action = #selector(statusItemClicked(_:))
             button.target = self
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         updateStatusItem()
     }
@@ -128,6 +150,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         return popover
     }
 
+    @objc private func statusItemClicked(_ sender: Any?) {
+        let event = NSApplication.shared.currentEvent
+        let wantsMenu = event?.type == .rightMouseUp
+            || (event?.type == .leftMouseUp && event?.modifierFlags.contains(.control) == true)
+        guard wantsMenu, let statusItem else {
+            togglePopover(sender)
+            return
+        }
+        closePopover(sender)
+        // Attach the menu only while it is open so a left click still opens the popover.
+        statusItem.menu = statusMenu.make()
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
     @objc func togglePopover(_ sender: Any?) {
         guard let button = statusItem?.button else { return }
 
@@ -160,6 +197,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
             .environment(powerMonitor)
             .environment(appMonitor)
             .environment(updateController)
+            .environment(alertCenter)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 860, height: 620),

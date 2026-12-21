@@ -115,6 +115,9 @@ struct PopoverView: View {
             if profileEngine.activeProfile.isAdaptive {
                 AdaptiveSummary()
             }
+            if profileEngine.activeProfile.usesMaximumFanSpeed {
+                TimedMaxRow(profileEngine: profileEngine)
+            }
             if profileEngine.rulesPaused || profileEngine.ruleOverrideProfile != nil {
                 HStack {
                     Text(profileEngine.ruleDescription).lineLimit(1).foregroundStyle(.secondary)
@@ -157,6 +160,35 @@ struct PopoverView: View {
             }
         }
         .popupCard()
+    }
+}
+
+private struct TimedMaxRow: View {
+    let profileEngine: ProfileEngine
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let timer = profileEngine.timedMax {
+                // SwiftUI updates this countdown without another sensor poll.
+                (Text("\(profileEngine.profileAfterTimedMax.name) in ")
+                    + Text(timerInterval: timer.started...timer.ends, countsDown: true))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Button("Keep Max") { profileEngine.switchProfile(.maximum) }
+                Button("End now") { profileEngine.endTimedMax() }
+            } else {
+                Text("Stop Max after").foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                ForEach(ProfileEngine.timedMaxMinutes, id: \.self) { minutes in
+                    Button("\(minutes) min") { profileEngine.startTimedMax(minutes: minutes) }
+                        .accessibilityLabel("Stop Max after \(minutes) minutes")
+                }
+            }
+        }
+        .buttonStyle(.link)
+        .font(.system(size: 11))
     }
 }
 

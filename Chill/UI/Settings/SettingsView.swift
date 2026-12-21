@@ -223,6 +223,7 @@ private struct OverviewSettingsPage: View {
 private struct GeneralSettingsPage: View {
     @Environment(UpdateController.self) private var updates
     @Environment(ChillSettingsStore.self) private var settingsStore
+    @Environment(AlertCenter.self) private var alerts
     @State private var launchAtLoginEnabled = false
     @State private var launchStatusText = "Checking..."
     @State private var launchError: String?
@@ -262,6 +263,25 @@ private struct GeneralSettingsPage: View {
                 }
             }
 
+            GlassCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    SettingsSectionTitle(icon: "bell", title: "Alerts",
+                                         detail: "At most one of each kind every ten minutes.")
+                    Toggle("Fan control stops working", isOn: alertBinding(\.alertsOnFanFailure))
+                    Toggle("CPU stays at 95°C or above for 30 seconds", isOn: alertBinding(\.alertsOnHighTemperature))
+                    if alerts.isBlocked && (store.alertsOnFanFailure || store.alertsOnHighTemperature) {
+                        HStack {
+                            Text("Notifications for Chill are off in System Settings.")
+                                .font(Brand.labelFont)
+                                .foregroundStyle(Brand.warmText)
+                            Button("Open System Settings", action: alerts.openNotificationSettings)
+                                .buttonStyle(.link)
+                        }
+                    }
+                }
+                .toggleStyle(.switch)
+            }
+
             if updates.isUpdaterEnabled {
                 GlassCard {
                     VStack(alignment: .leading, spacing: 12) {
@@ -280,7 +300,20 @@ private struct GeneralSettingsPage: View {
                 }
             }
         }
-        .onAppear(perform: refreshLaunchAtLogin)
+        .onAppear {
+            refreshLaunchAtLogin()
+            alerts.refreshPermission()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            alerts.refreshPermission()
+        }
+    }
+
+    private func alertBinding(_ key: ReferenceWritableKeyPath<ChillSettingsStore, Bool>) -> Binding<Bool> {
+        Binding(get: { settingsStore[keyPath: key] }, set: { enabled in
+            settingsStore[keyPath: key] = enabled
+            if enabled { alerts.requestPermission() }
+        })
     }
 
     private func refreshLaunchAtLogin() {

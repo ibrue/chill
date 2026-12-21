@@ -88,7 +88,7 @@ On Mac17,9 and Mac17,8, Chill tries additional GPU keys only if both standard GP
 
 To collect a read-only report, leave Chill on **Stock** with **macOS Auto** confirmed. From this checkout run `swift Scripts/monitor_probe.swift --gpu-only` without sudo and share the complete output, including failed keys, along with the Mac model and macOS build. This command only queries GPU sensor metadata and readings.
 
-Open **Energy modes** and choose **On Battery** or **On Charger** to edit one [macOS energy mode](https://support.apple.com/en-euro/101613). Battery Saver selects Low Power, Adaptive selects Automatic, and Full Power selects High Power where supported. macOS switches between the saved settings when you plug or unplug the charger. Changes require **Apply** and macOS administrator authorization. Chill checks the saved mode after the request. The settings persist after Chill quits and can also be changed in System Settings. Fan profiles never change energy settings.
+Click **Energy modes** at the bottom of the popup. The battery and charger rows show each saved [macOS energy mode](https://support.apple.com/en-euro/101613). Choose **Low** for Low Power, **Auto** for Automatic or **High** for High Power where supported. Review the source and mode, then click **Apply** and approve the macOS administrator prompt. Chill checks the saved mode after the request. **Done** returns to the live readouts. macOS switches between the saved settings when you plug or unplug the charger. The settings persist after Chill quits and can also be changed in System Settings. Fan profiles never change energy settings.
 
 ## History
 

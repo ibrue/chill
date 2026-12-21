@@ -156,21 +156,21 @@ struct PopoverView: View {
 
     private var bottomRow: some View {
         GlassCard {
-            VStack(spacing: 11) {
-                sensorRow
-                Divider()
-                if !sensorManager.isFanless {
-                    HStack(spacing: 12) {
-                        FanReadout(fanIndex: 0, rpm: sensorManager.monitor.fan0, isManual: fanController.isManualMode)
-                        if sensorManager.monitor.count == 2 {
-                            FanReadout(fanIndex: 1, rpm: sensorManager.monitor.fan1, isManual: fanController.isManualMode)
-                        }
-                    }
+            PowerBar {
+                VStack(spacing: 11) {
+                    sensorRow
                     Divider()
-                } else {
-                    Text("No fans reported").font(Brand.labelFont).foregroundStyle(.secondary)
+                    if !sensorManager.isFanless {
+                        HStack(spacing: 12) {
+                            FanReadout(fanIndex: 0, rpm: sensorManager.monitor.fan0, isManual: fanController.isManualMode)
+                            if sensorManager.monitor.count == 2 {
+                                FanReadout(fanIndex: 1, rpm: sensorManager.monitor.fan1, isManual: fanController.isManualMode)
+                            }
+                        }
+                    } else {
+                        Text("No fans reported").font(Brand.labelFont).foregroundStyle(.secondary)
+                    }
                 }
-                PowerBar()
             }
         }
     }

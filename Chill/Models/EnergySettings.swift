@@ -13,11 +13,11 @@ struct EnergySettings {
     enum Mode: Int, CaseIterable {
         case adaptive = 0, saver = 1, full = 2
 
-        var title: String {
+        var shortName: String {
             switch self {
-            case .saver: return "Battery Saver"
-            case .adaptive: return "Adaptive"
-            case .full: return "Full Power"
+            case .saver: return "Low"
+            case .adaptive: return "Auto"
+            case .full: return "High"
             }
         }
 
@@ -61,6 +61,14 @@ struct EnergySettings {
     func options(for source: Source) -> [Mode] {
         guard let key = keys[source] else { return [] }
         return key == .power && highSupported ? [.saver, .adaptive, .full] : [.saver, .adaptive]
+    }
+
+    /// Display a saved High Power mode even if the capability query failed.
+    /// Only options(for:) can authorize a change.
+    func displayModes(for source: Source) -> [Mode] {
+        let available = options(for: source)
+        if modes[source] == .full, !available.contains(.full) { return available + [.full] }
+        return available
     }
 
     /// Only constants from these enums can enter the privileged command.

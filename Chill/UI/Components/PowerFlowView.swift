@@ -8,35 +8,52 @@ struct PowerFlowView: View {
 
     private var charging: Bool { flow.input > 0 && flow.battery > 0 }
     private var assisted: Bool { flow.input > 0 && flow.battery < 0 }
-    private var macY: CGFloat { charging ? 103 : 68 }
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 4) {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let left: CGFloat = assisted ? 38 : 50
+            let center: CGFloat = assisted ? 52 : 38
+            let detail: CGFloat = split == nil ? 0 : 144
+            let span = width - left - center - detail - 8
+            let source = FlowBand(y: 14, height: 88)
+            let ratio = abs(flow.battery) / (abs(flow.battery) + (assisted ? flow.input : flow.system))
+            let battery = FlowBand(y: 3, height: min(64, max(24, 88 * ratio)))
+            let lower = FlowBand(y: battery.end + 20, height: 88 - battery.height)
+            let mac = charging ? lower : source
+
             if assisted {
-                VStack(spacing: 8) {
-                    terminal("Battery", "battery.75", tint: Brand.calmText)
-                    terminal("Charger", "powerplug.fill", tint: Brand.warmText)
-                }
+                node("Battery", "battery.75", Brand.calmText, battery, left)
+                node("Charger", "powerplug.fill", Brand.warmText, lower, left)
             } else {
                 let plugged = flow.input > 0
-                terminal(plugged ? "Charger" : "Battery", plugged ? "powerplug.fill" : "battery.75",
-                         tint: plugged ? Brand.warmText : Brand.calmText,
-                         watts: plugged ? flow.input : nil, height: 112)
+                node(plugged ? "Charger" : "Battery", plugged ? "powerplug.fill" : "battery.75",
+                     plugged ? Brand.warmText : Brand.calmText, source, left, value: plugged ? flow.input : nil)
             }
 
-            supply
-            if charging {
-                VStack(spacing: 8) {
-                    terminal("Battery", "battery.100", tint: Brand.calmText)
-                    terminal("Mac", "laptopcomputer", tint: Brand.coolText)
-                }
+            if charging || assisted {
+                let runs = [FlowBranch(value: abs(flow.battery), band: battery, tint: Brand.calm),
+                            FlowBranch(value: assisted ? flow.input : flow.system, band: lower,
+                                       tint: assisted ? Brand.warm : Brand.primary)]
+                waves(from: source, to: runs, width: span, merge: assisted)
+                    .offset(x: left + 4)
             } else {
-                terminal("Mac", "laptopcomputer", tint: Brand.coolText, watts: assisted ? flow.system : nil, height: 86)
+                waves(from: source, to: [FlowBranch(value: flow.system, band: source, tint: Brand.primary)],
+                      width: span).offset(x: left + 4)
             }
 
-            if let split { components(split).frame(width: 116) }
+            let x = left + span + 8
+            if charging {
+                node("Battery", "battery.100", Brand.calmText, battery, center).offset(x: x)
+            }
+            node("Mac", "laptopcomputer", Brand.coolText, mac, center, value: assisted ? flow.system : nil)
+                .offset(x: x)
+            if let split {
+                components(split, from: mac).offset(x: x + center + 4)
+            }
         }
-        .frame(height: 136)
+        .frame(height: 124)
         .font(.system(size: 11, design: .rounded))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Power flow")
@@ -57,108 +74,136 @@ struct PowerFlowView: View {
     }
 
     private func watts(_ value: Double) -> String {
-        if value > 0, value < 0.1 { return "<0.1 W" }
-        return String(format: "%.1f W", value)
+        if value > 0, value < 0.01 { return "<0.01 W" }
+        return String(format: value < 10 ? "%.2f W" : "%.1f W", value)
     }
 
-    private func terminal(_ text: String, _ icon: String, tint: Color,
-                          watts value: Double? = nil, height: CGFloat = 64) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 16)).foregroundStyle(tint)
-            Text(text).foregroundStyle(.secondary)
-            if let value { reading(value).padding(.top, 2) }
+    private func node(_ name: String, _ icon: String, _ tint: Color, _ band: FlowBand, _ width: CGFloat,
+                      value: Double? = nil) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(tint)
+            if let value { reading(value).padding(.horizontal, 1) }
         }
-        .frame(width: 56, height: height)
-        .cardSurface(cornerRadius: 10, fill: Brand.raisedFill)
+        .frame(width: width, height: band.height)
+        .cardSurface(cornerRadius: 9, fill: Brand.raisedFill)
+        .position(x: width / 2, y: band.mid)
+        .help(name)
     }
 
     private func reading(_ value: Double) -> some View {
         Text(watts(value))
-            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
             .monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.92)
+            .lineLimit(1).minimumScaleFactor(0.85)
+            .shadow(color: scheme == .dark ? .black.opacity(0.65) : .white, radius: 2)
     }
 
-    private var supply: some View {
-        GeometryReader { proxy in
-            let x = proxy.size.width / 2
-            if !charging && !assisted {
-                band(68, 68, width: 56, color: Brand.primary)
-                reading(flow.system).position(x: x, y: 68)
-            } else {
-                let battery = abs(flow.battery)
-                let lower = assisted ? flow.input : flow.system
-                let top = 70 * battery / (lower + battery)
-                let bottom = 70 - top
-                let upperOrigin = 68 - bottom / 2
-                let lowerOrigin = 68 + top / 2
-                ZStack {
-                    band(upperOrigin, 33, width: top, color: Brand.calm)
-                    band(lowerOrigin, 103, width: bottom, color: assisted ? Brand.warm : Brand.primary)
-                }
-                .scaleEffect(x: assisted ? -1 : 1, y: 1)
-                reading(battery).position(x: x, y: (upperOrigin + 33) / 2)
-                reading(lower).position(x: x, y: (lowerOrigin + 103) / 2)
-            }
-        }
-    }
-
-    private func components(_ split: ComponentEnergy.Split) -> some View {
-        let rows: [(label: String, value: Double, color: Color)] =
+    private func components(_ split: ComponentEnergy.Split, from mac: FlowBand) -> some View {
+        let rows: [(String, Double, Color)] =
             [("CPU", split.cpu, Color.purple), ("GPU", split.gpu, Brand.warm),
-             ("Other", split.other, Brand.secondary)].compactMap { label, value, color in
-                value.map { (label, $0, color) }
+             ("Other", split.other, Brand.secondary)].compactMap { name, value, tint in
+                guard let value, value > 0 else { return nil }
+                return (name, value, tint)
             }
-        return GeometryReader { proxy in
-            let step = proxy.size.height / CGFloat(rows.count)
-            let span = proxy.size.width - 46
-            ForEach(rows.indices, id: \.self) { index in
-                let row = rows[index]
-                let y = (CGFloat(index) + 0.5) * step
-                let above = rows.prefix(index).reduce(0) { $0 + $1.value }
-                let start = macY + 52 * ((above + row.value / 2) / flow.system - 0.5)
-                band(start, y, width: min(step - 8, 52 * row.value / flow.system), color: row.color)
-                    .frame(width: span)
-                reading(row.value)
-                    .padding(.horizontal, 3).padding(.vertical, 1)
-                    .background(Brand.meterLabelFill, in: RoundedRectangle(cornerRadius: 4))
-                    .position(x: span * 0.54, y: start * 0.36 + y * 0.64)
-                Text(row.label)
-                    .frame(width: 42, height: 26)
-                    .cardSurface(cornerRadius: 8, fill: Brand.raisedFill)
-                    .position(x: proxy.size.width - 21, y: y)
+        // Reserve readable end labels even for a very small share of the total.
+        let free = 122 - CGFloat(rows.count) * 22 - CGFloat(rows.count - 1) * 9
+        let destinations = rows.indices.map { i in
+            let fraction = rows[i].1 / flow.system
+            let before = rows.prefix(i).reduce(0) { $0 + $1.1 } / flow.system
+            return FlowBand(y: 1 + 31 * CGFloat(i) + free * before, height: 22 + free * fraction)
+        }
+        let runs = rows.indices.map { i in
+            let dest = destinations[i]
+            let thickness = min(dest.height, max(2, 86 * rows[i].1 / flow.system))
+            return FlowBranch(value: rows[i].1, band: FlowBand(y: dest.mid - thickness / 2, height: thickness),
+                              tint: rows[i].2)
+        }
+        return ZStack(alignment: .topLeading) {
+            waves(from: mac, to: runs, width: 96)
+            ForEach(rows.indices, id: \.self) { i in
+                Text(rows[i].0)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .frame(width: 40, height: destinations[i].height)
+                    .cardSurface(cornerRadius: 9, fill: Brand.raisedFill)
+                    .position(x: 120, y: destinations[i].mid)
             }
         }
+        .frame(width: 140, height: 124)
     }
 
-    @ViewBuilder private func band(_ start: CGFloat, _ end: CGFloat, width: CGFloat, color: Color) -> some View {
-        if width > 0 {
-            let ribbon = PowerRibbon(start: start, end: end, thickness: max(1, width))
-            ribbon.fill(LinearGradient(colors: [color.opacity(0.19), color.opacity(0.42)],
-                                       startPoint: .leading, endPoint: .trailing))
-                .overlay(ribbon.stroke(color.opacity(0.52), lineWidth: 0.75))
+    private func waves(from source: FlowBand, to branches: [FlowBranch], width: CGFloat,
+                       merge: Bool = false) -> some View {
+        let total = branches.reduce(0) { $0 + $1.value }
+        let starts = branches.indices.map { i in
+            let above = branches.prefix(i).reduce(0) { $0 + $1.value }
+            return FlowBand(y: source.y + source.height * above / total,
+                            height: source.height * branches[i].value / total)
         }
+        let shape = PowerFork(starts: starts, ends: branches.map(\.band))
+        let stops = branches.map { Gradient.Stop(color: $0.tint, location: $0.band.mid / 124) }
+        let edge = scheme == .dark ? Color.white : Color.black
+        return ZStack(alignment: .topLeading) {
+            shape.fill(Brand.raisedFill)
+                .overlay {
+                    LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+                        .mask(LinearGradient(colors: [.black.opacity(0.06), .black.opacity(0.40)],
+                                             startPoint: .leading, endPoint: .trailing))
+                        .clipShape(shape)
+                }
+                .overlay(shape.stroke(edge.opacity(scheme == .dark ? 0.43 : 0.18),
+                                      style: StrokeStyle(lineWidth: 0.75, lineJoin: .round)))
+                .scaleEffect(x: merge ? -1 : 1, y: 1)
+            ForEach(branches.indices, id: \.self) { i in
+                reading(branches[i].value)
+                    .position(x: width * (width > 150 ? 0.5 : merge ? 0.39 : 0.61),
+                              y: starts[i].mid * 0.34 + branches[i].band.mid * 0.66)
+            }
+        }
+        .frame(width: width, height: 124)
     }
 }
 
-/// Smooth horizontal tangents where a stream meets its terminals.
-private struct PowerRibbon: Shape {
-    let start: CGFloat
-    let end: CGFloat
-    let thickness: CGFloat
+private struct FlowBand {
+    let y: CGFloat
+    let height: CGFloat
+    var mid: CGFloat { y + height / 2 }
+    var end: CGFloat { y + height }
+}
+
+private struct FlowBranch {
+    let value: Double
+    let band: FlowBand
+    let tint: Color
+}
+
+/// A single outline avoids seams at the fork. Each branch shares a tangent
+/// with its neighbor before curving out to a rounded, independently sized tip.
+private struct PowerFork: Shape {
+    let starts: [FlowBand]
+    let ends: [FlowBand]
 
     func path(in rect: CGRect) -> Path {
-        let width = rect.width
-        let r = thickness / 2
         var path = Path()
-        path.move(to: CGPoint(x: 0, y: start - r))
-        path.addCurve(to: CGPoint(x: width, y: end - r),
-                      control1: CGPoint(x: width * 0.45, y: start - r),
-                      control2: CGPoint(x: width * 0.55, y: end - r))
-        path.addLine(to: CGPoint(x: width, y: end + r))
-        path.addCurve(to: CGPoint(x: 0, y: start + r),
-                      control1: CGPoint(x: width * 0.55, y: end + r),
-                      control2: CGPoint(x: width * 0.45, y: start + r))
+        guard let top = starts.first?.y, let bottom = starts.last?.end else { return path }
+        let w = rect.width
+        let r: CGFloat = 4
+        let fork = w * 0.18
+        path.move(to: CGPoint(x: 0, y: top + r))
+        path.addQuadCurve(to: CGPoint(x: r, y: top), control: CGPoint(x: 0, y: top))
+        for i in ends.indices {
+            let a = starts[i], b = ends[i]
+            let tip = min(r, b.height / 2)
+            path.addCurve(to: CGPoint(x: w - tip, y: b.y),
+                          control1: CGPoint(x: w * 0.44, y: a.y),
+                          control2: CGPoint(x: w * 0.57, y: b.y))
+            path.addQuadCurve(to: CGPoint(x: w, y: b.y + tip), control: CGPoint(x: w, y: b.y))
+            path.addLine(to: CGPoint(x: w, y: b.end - tip))
+            path.addQuadCurve(to: CGPoint(x: w - tip, y: b.end), control: CGPoint(x: w, y: b.end))
+            path.addCurve(to: CGPoint(x: i == ends.count - 1 ? r : fork, y: a.end),
+                          control1: CGPoint(x: w * 0.57, y: b.end),
+                          control2: CGPoint(x: w * 0.44, y: a.end))
+        }
+        path.addQuadCurve(to: CGPoint(x: 0, y: bottom - r), control: CGPoint(x: 0, y: bottom))
         path.closeSubpath()
         return path
     }

@@ -69,6 +69,8 @@ Chill reads battery telemetry on its sensor poll and shares the result between A
 
 Chill checks for optional CPU and GPU energy counters using the system IOReport library when fresh battery telemetry arrives. It reuses the matched result between popup openings. Component watts are interval estimates. **Other** is the Mac total minus available estimates and includes the display and any unmeasured components. If counters stall, are missing, or do not fit a fresh Mac total, Chill omits the affected breakdown. On Macs that cache battery telemetry, the breakdown may take until the next update to appear.
 
+**Using Significant Energy** shows up to three running apps and their estimated CPU power. Chill groups helper processes under the nearest app and lists an app after two consecutive two-second samples at or above 1 W each. This is Chill’s own threshold. GPU and display power are outside this estimate. App samples stay in memory and are discarded when you collapse the section or close the popup. Missing counters are reported as unavailable.
+
 Open **Energy modes** and choose **On Battery** or **On Charger** to edit one [macOS energy mode](https://support.apple.com/en-euro/101613). Battery Saver selects Low Power, Adaptive selects Automatic, and Full Power selects High Power where supported. macOS switches between the saved settings when you plug or unplug the charger. Changes require **Apply** and macOS administrator authorization. Chill checks the saved mode after the request. The settings persist after Chill quits and can also be changed in System Settings. Fan profiles never change energy settings.
 
 ## History

@@ -15,6 +15,7 @@ struct PopoverView: View {
         VStack(spacing: 14) {
             header
             powerFlowCard
+            SignificantEnergyView()
             if !sensorManager.isFanless {
                 ProfilePillRow(profileEngine: profileEngine, compact: true)
             }

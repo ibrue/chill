@@ -53,6 +53,7 @@ struct AdaptiveTests {
         testMacBaseline()
         testCachedTelemetry()
         testComponents()
+        testAppEnergy()
         testProfiles()
         testFreshness()
         testEnergy()
@@ -265,6 +266,46 @@ struct AdaptiveTests {
                            external: true, updatedAt: date)!
         precondition(history.record(flow, at: date) { before } == flow)
         precondition(history.record(ac, at: date.addingTimeInterval(2)) { now } == ac)
+    }
+
+    static func testAppEnergy() {
+        // Child helpers count toward the nearest app. Ignore detached processes.
+        let parents: [pid_t: pid_t] = [1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 7, 7: 6]
+        precondition(AppEnergy.owners(parents: parents, apps: [1, 4]) == [1: 1, 2: 1, 3: 1, 4: 4, 5: 4])
+        var monitor = AppEnergy()
+        var now = Date(timeIntervalSince1970: 1_700_000_000)
+        typealias Counter = AppEnergy.Counter
+        func counters(_ tick: UInt64, _ start: UInt64 = 1) -> [pid_t: Counter] {
+            [1: Counter(app: 1, start: start, nanojoules: tick * 1_000_000_000),
+             2: Counter(app: 1, start: 2, nanojoules: tick * 2_000_000_000),
+             4: Counter(app: 4, start: 4, nanojoules: tick * 500_000_000)]
+        }
+        func poll(_ readings: [pid_t: Counter], gap: Double = 2) -> AppEnergy.State {
+            now.addTimeInterval(gap)
+            return monitor.record(readings, at: now)
+        }
+        precondition(poll([:]) == .unavailable)
+        precondition(poll(counters(0)) == .unavailable)
+        precondition(poll(counters(1)) == .measuring)
+        precondition(poll(counters(2)) == .measuring)
+        precondition(poll(counters(3)) == .ready([.init(id: 1, watts: 1.5)]))
+        precondition(poll(counters(4, 9)) == .ready([])) // PID reused
+        precondition(poll(counters(5, 9)) == .ready([]))
+        precondition(poll(counters(6, 9), gap: 10) == .measuring)
+        precondition(poll(counters(1, 9)) == .unavailable) // reset
+        precondition(poll(counters(1, 9)) == .unavailable) // all stalled
+        func many(_ tick: UInt64) -> [pid_t: Counter] {
+            var result: [pid_t: Counter] = [:]
+            for pid: pid_t in 20...24 {
+                result[pid] = Counter(app: pid, start: 1, nanojoules: UInt64(pid - 19) * tick * 2_000_000_000)
+            }
+            return result
+        }
+        _ = poll(many(1))
+        _ = poll(many(2))
+        precondition(poll(many(3)) == .ready([.init(id: 24, watts: 5), .init(id: 23, watts: 4),
+                                               .init(id: 22, watts: 3)]))
+        print("App energy tests passed for grouping, bursts, PID reuse, missing counters, gaps and ranking")
     }
 
     static func testProfiles() {

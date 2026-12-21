@@ -17,7 +17,6 @@ enum Brand {
     static let calmText = adaptive(dark: 0x78D18A, light: 0x1F8A3B)
 
     static let cardFill = adaptive(dark: 0xFFFFFF, light: 0xFFFFFF, darkAlpha: 0.06, lightAlpha: 0.55)
-    static let meterLabelFill = adaptive(dark: 0x101722, light: 0xFFFFFF, darkAlpha: 0.70, lightAlpha: 0.85)
     static let raisedFill = adaptive(dark: 0xFFFFFF, light: 0xFFFFFF, darkAlpha: 0.11, lightAlpha: 0.80)
     static let hairline = adaptive(dark: 0xFFFFFF, light: 0x0A1E3C, darkAlpha: 0.10, lightAlpha: 0.09)
     static let warmTint = adaptive(dark: 0xFFB84D, light: 0xFFB84D, darkAlpha: 0.13, lightAlpha: 0.22)

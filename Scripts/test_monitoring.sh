@@ -9,5 +9,5 @@ swiftc Shared/SMCKeys.swift Chill/Models/MonitorSnapshot.swift Scripts/monitor_t
 swiftc Shared/SMCKeys.swift Chill/Models/Monitor{History,Snapshot}.swift Scripts/history_tests.swift -o .build/monitoring/history
 .build/monitoring/history
 swift Scripts/monitor_probe.swift --self-test
-swiftc Shared/*.swift Chill/Models/*.swift Chill/Core/{ChillSettingsStore,FanController,ProfileApplier,ProfileEngine,SensorManager}.swift Scripts/adaptive_tests.swift -o .build/monitoring/adaptive
+swiftc Shared/*.swift Chill/Models/*.swift Chill/Core/{AppEnergyReader,ChillSettingsStore,FanController,ProfileApplier,ProfileEngine,SensorManager}.swift Scripts/adaptive_tests.swift -o .build/monitoring/adaptive
 .build/monitoring/adaptive

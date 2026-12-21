@@ -76,7 +76,7 @@ struct PopoverView: View {
                             .help("When macOS last updated the battery reading")
                     }
                 }
-                LivePowerFlowView()
+                LivePowerFlowView().frame(height: 120)
                 Divider()
                 SignificantEnergyView()
             }
@@ -189,7 +189,7 @@ private struct AdaptiveSummary: View {
         let heat = sensors.adaptiveHeat
         switch engine.boost {
         case .starting: return "Requesting extra cooling…"
-        case .active: return heat.cooling ? "Cooling down · boost active" : "Performance cooling active"
+        case .active: return heat.cooling ? "Cooling down · boost active" : "Auto Boost active"
         case .failed: return "Boost stopped · check Diagnostics"
         case .armed where !ready: return "Waiting for confirmed readings"
         default: break
@@ -227,7 +227,8 @@ private struct AdaptiveSummary: View {
                 .accessibilityHidden(true)
             Text(message).monospacedDigit()
                 .foregroundStyle(hot ? Color.primary : Color.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(2, reservesSpace: true)
+                .minimumScaleFactor(0.9)
                 .help(details)
                 .accessibilityLabel(details)
             Spacer(minLength: 0)
@@ -235,7 +236,7 @@ private struct AdaptiveSummary: View {
                 .toggleStyle(.switch).controlSize(.small)
                 .fixedSize()
                 .disabled(!engine.boost.enabled && !ready)
-                .help("Use maximum Performance fan speeds at 95°C or after at least 4 seconds at 85°C. Returns to macOS Auto after cooling. Turns off when you leave Adaptive, sleep or quit.")
+                .help("Ramp up after 4 seconds at 85°C and request full speed at 95°C. Return to macOS Auto after cooling. Chill remembers your choice when you select Adaptive again. Sleep stops boosting. A failure clears the choice.")
         }
         .font(.system(size: 12))
     }

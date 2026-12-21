@@ -8,7 +8,19 @@ final class PowerMonitor {
     private var notificationSource: CFRunLoopSource?
 
     var isOnAC: Bool = false
-    var batteryPercent: Int = 100
+    private(set) var batteryPercent: Int?
+    var sourceLabel: String {
+        switch source {
+        case .unknown: return "—"
+        case .ac, .charging: return "AC"
+        case .battery: return batteryPercent.map { "\($0)%" } ?? "Battery"
+        }
+    }
+
+    static func percentage(current: Int, maximum: Int) -> Int? {
+        guard maximum > 0, current >= 0, current <= maximum else { return nil }
+        return Int(Double(current) * 100 / Double(maximum))
+    }
     var isCharging: Bool = false
     private(set) var source: AdaptiveDetector.Source = .unknown
     private let statusQueue = DispatchQueue(label: "com.chill.power-status", qos: .utility)
@@ -53,13 +65,18 @@ final class PowerMonitor {
             guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
                   let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef],
                   let provider = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() as String? else {
-                DispatchQueue.main.async { self.source = .unknown }
+                DispatchQueue.main.async {
+                    self.source = .unknown
+                    self.batteryPercent = nil
+                    self.isOnAC = false
+                    self.isCharging = false
+                }
                 return
             }
 
             let onAC = provider == kIOPSACPowerValue as String
             let onBattery = provider == kIOPSBatteryPowerValue as String
-            var percent = 100
+            var percent: Int?
             var charging = false
 
             for source in sources {
@@ -74,7 +91,7 @@ final class PowerMonitor {
                        let maxCapacity = info[kIOPSMaxCapacityKey as String] as? Int,
                        maxCapacity > 0
                     {
-                        percent = (currentCapacity * 100) / maxCapacity
+                        percent = Self.percentage(current: currentCapacity, maximum: maxCapacity)
                     }
 
                     if let isChargingVal = info[kIOPSIsChargingKey as String] as? Bool {

@@ -6,12 +6,14 @@ struct ProfileEditorView: View {
     @State private var draft: FanProfile
     private let original: FanProfile
     private let isReadOnly: Bool
+    private let isNew: Bool
     private let onSave: ((FanProfile) -> Void)?
 
-    init(profile: FanProfile, isReadOnly: Bool = false, onSave: ((FanProfile) -> Void)? = nil) {
+    init(profile: FanProfile, isReadOnly: Bool = false, isNew: Bool = false, onSave: ((FanProfile) -> Void)? = nil) {
         self._draft = State(initialValue: profile)
         self.original = profile
         self.isReadOnly = isReadOnly
+        self.isNew = isNew
         self.onSave = onSave
     }
 
@@ -46,7 +48,7 @@ struct ProfileEditorView: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Brand.primary.opacity(0.16)))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(isReadOnly ? "Profile Preview" : (original.id == draft.id && !original.isBuiltIn ? "Edit Profile" : "New Profile"))
+                Text(isReadOnly ? "Profile Preview" : (isNew ? "New Profile" : "Edit Profile"))
                     .font(.system(size: 22, weight: .semibold, design: .rounded))
                 Text(isReadOnly ? "Built-ins can be duplicated, but not changed." : "Tune the fan curve Chill applies for this profile.")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -95,11 +97,11 @@ struct ProfileEditorView: View {
                         Button(action: addPoint) {
                             Label("Add Point", systemImage: "plus")
                         }
+                        .disabled(draft.suggestedPoint == nil)
                     }
                 }
 
-                FanCurveChart(curve: draft.curve, currentTemp: 0)
-                    .frame(height: 160)
+                FanCurveChart(curve: draft.curve, currentTemp: 0, height: 160)
 
                 VStack(spacing: 10) {
                     ForEach(sortedCurve) { point in
@@ -122,7 +124,7 @@ struct ProfileEditorView: View {
                 SettingsEditorTitle(icon: "timer", title: "Fan Smoothing")
 
                 HStack {
-                    Slider(value: $draft.hysteresisDegrees, in: 1...10, step: 0.5)
+                    Slider(value: $draft.hysteresisDegrees, in: min(1, original.hysteresisDegrees)...10, step: 0.5)
                         .disabled(isReadOnly)
                     Text("\(String(format: "%.1f", draft.hysteresisDegrees))s")
                         .font(Brand.cardTitleFont)
@@ -195,9 +197,9 @@ struct ProfileEditorView: View {
         ("fan.fill", "Fan"),
         ("leaf.fill", "Auto"),
         ("snowflake", "Chill"),
-        ("snowflake.fill", "Deep Chill"),
+        ("snowflake.circle.fill", "Deep Chill"),
+        ("snowflake.fill", "Snowflake"),
         ("bolt.fill", "Performance"),
-        ("fan.fill", "Max"),
         ("gauge.with.dots.needle.67percent", "Gauge"),
     ]
 
@@ -206,7 +208,7 @@ struct ProfileEditorView: View {
         HStack(spacing: 10) {
             Stepper(
                 value: binding(for: point, keyPath: \.tempCelsius),
-                in: 25...105,
+                in: min(25, Double(original.curve.first(where: { $0.id == point.id })?.tempCelsius ?? 25))...105,
                 step: 1
             ) {
                 Text("\(Int(point.tempCelsius.rounded()))°C")
@@ -250,8 +252,7 @@ struct ProfileEditorView: View {
     }
 
     private func addPoint() {
-        let nextTemp = min((draft.curve.map(\.tempCelsius).max() ?? 80) + 5, 105)
-        draft.curve.append(TempCurvePoint(temp: nextTemp, rpmPercent: 0.55))
+        if let point = draft.suggestedPoint { draft.curve.append(point) }
     }
 }
 
@@ -278,7 +279,7 @@ struct NewProfileView: View {
                 TempCurvePoint(temp: 70, rpmPercent: 0.70),
                 TempCurvePoint(temp: 90, rpmPercent: 1.00),
             ]
-        ), onSave: onSave)
+        ), isNew: true, onSave: onSave)
     }
 }
 

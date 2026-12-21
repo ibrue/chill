@@ -153,6 +153,9 @@ class SMCBridge {
         infoParam.data8 = SMCCommand.getKeyInfo.rawValue
 
         let result = callSMC(&infoParam)
+        // A successful transport can still carry "key not found". Do not
+        // cache failed discovery for the supplemental GPU sensors.
+        if M5ProGPUReader.candidates.contains(key), infoParam.result != 0 { return nil }
         guard result == KERN_SUCCESS else {
             if loggedInfoFailures.insert(key).inserted {
                 Self.logger.debug("SMC key unavailable: \(key, privacy: .public) (0x\(String(UInt32(bitPattern: result), radix: 16), privacy: .public))")
@@ -190,6 +193,9 @@ class SMCBridge {
             }
 
             loggedReadFailures.remove(key)
+            // Use the successful metadata query even when the read reply
+            // only returns bytes and does not echo the type and length.
+            if M5ProGPUReader.candidates.contains(key) { readParam.keyInfo = keyInfo }
             return readParam
         }
     }
@@ -222,6 +228,9 @@ class SMCBridge {
 
     func readFloat(key: String) -> Float? {
         guard let param = readSMC(key: key) else { return nil }
+        if M5ProGPUReader.candidates.contains(key) {
+            return Self.gpuTemperature(param)
+        }
         let bytes = param.getBytesArray()
         let type = SMCType.fromTypeCode(param.keyInfo.dataType)
 
@@ -234,6 +243,16 @@ class SMCBridge {
             return Float(raw) / 256.0
         default:
             return floatFromSMCBytes(bytes)
+        }
+    }
+
+    static func gpuTemperature(_ param: SMCParamStruct) -> Float? {
+        guard param.result == 0 else { return nil }
+        switch (param.keyInfo.dataType, param.keyInfo.dataSize) {
+        case (0x666c7420, 4): return floatFromSMCBytes(param.getBytesArray()) // flt
+        case (0x73703738, 2): // sp78
+            return Float(Int16(bitPattern: uint16FromSMCBytes(param.getBytesArray()))) / 256
+        default: return nil
         }
     }
 

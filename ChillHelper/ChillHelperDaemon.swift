@@ -30,6 +30,7 @@ class ChillHelperDaemon: NSObject {
     private var availableCPUCoreSensors: [String]?
     private var cpuCoreMissCount = 0
     private var nextCPUDiscovery = Date.distantPast
+    private var gpuMonitor: M5ProGPUReader
 
     private var maintainTimer: DispatchSourceTimer?
     private var maintainTicks = 0
@@ -43,11 +44,13 @@ class ChillHelperDaemon: NSObject {
 
     override init() {
         smc = SMCBridgeHelper()
+        gpuMonitor = M5ProGPUReader(model: M5ProGPUReader.machineModel())
         super.init()
     }
 
-    init(smc: SMCBridgeHelper) {
+    init(smc: SMCBridgeHelper, model: String = "") {
         self.smc = smc
+        gpuMonitor = M5ProGPUReader(model: model)
         super.init()
     }
 
@@ -294,6 +297,10 @@ class ChillHelperDaemon: NSObject {
                 if let value = self.readTemperature(sensor) {
                     readings[sensor.primary] = value
                 }
+            }
+            if readings[SMCKey.gpuDie] == nil,
+               let gpu = self.gpuMonitor.read(using: self.smc.readFloat(key:)) {
+                readings[gpu.key] = gpu.value
             }
             if let fan0 = self.smc.readFloat(key: SMCKey.fanActual0) {
                 readings[SMCKey.fanActual0] = fan0

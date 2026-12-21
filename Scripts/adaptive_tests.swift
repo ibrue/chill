@@ -75,8 +75,11 @@ struct AdaptiveTests {
         testCachedTelemetry()
         testComponents()
         testAppEnergy()
+        testSupplementalGPU()
         testProfiles()
         testHeatResponse()
+        testBoostRamp()
+        testRampReplies()
         testBoost()
         testBoostTimeouts()
         testFreshness()
@@ -158,6 +161,41 @@ struct AdaptiveTests {
         precondition(relaunched.rulesPaused && relaunched.activeProfile == .auto)
         relaunched.resumeRules()
         precondition(!ProfileEngine(defaults: defaults).rulesPaused)
+
+        let manual = ProfileEngine(defaults: defaults)
+        manual.switchProfile(.adaptive)
+        precondition(manual.boost == .off)
+        manual.setBoostEnabled(true)
+        for other in [FanProfile.performance, .auto, .maximum] {
+            manual.switchProfile(other)
+            precondition(manual.boost == .off)
+            manual.switchProfile(.adaptive)
+            precondition(manual.boost == .armed)
+        }
+        manual.updateBoost(.active)
+        manual.switchProfile(.adaptive)
+        precondition(manual.boost == .active)
+        manual.suspendBoostForSleep()
+        precondition(manual.boost == .off)
+        let restart = ProfileEngine(defaults: defaults)
+        precondition(restart.boost == .off && restart.activeProfile == .auto)
+        restart.applyRuleOverride(.adaptive)
+        precondition(restart.boost == .off)
+        restart.switchProfile(.adaptive)
+        precondition(restart.boost == .armed)
+        restart.updateBoost(.failed)
+        restart.switchProfile(.auto)
+        restart.switchProfile(.adaptive)
+        precondition(restart.boost == .off)
+        let recovered = ProfileEngine(defaults: defaults)
+        recovered.switchProfile(.adaptive)
+        precondition(recovered.boost == .off)
+        recovered.setBoostEnabled(true)
+        recovered.setBoostEnabled(false)
+        recovered.switchProfile(.auto)
+        recovered.switchProfile(.adaptive)
+        precondition(recovered.boost == .off)
+        print("Boost preference, manual return, rule, sleep, relaunch and failure tests passed")
     }
 
     static func testDetector() {
@@ -349,14 +387,25 @@ struct AdaptiveTests {
     }
 
     static func testAppEnergy() {
-        // Attribute helpers to the nearest app. Standalone processes stay visible.
-        let parents: [pid_t: pid_t] = [1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 7, 7: 6, 8: 0]
-        precondition(AppEnergy.owners(parents: parents, apps: [1, 4]) ==
-                     [1: 1, 2: 1, 3: 1, 4: 4, 5: 4, 6: 6, 7: 7, 8: 8])
-        precondition(AppEnergy.owners(parents: [8: 1], apps: []) == [8: 8])
+        typealias App = AppEnergy.Application
+        typealias Counter = AppEnergy.Counter
+        let url = URL(fileURLWithPath: "/Applications/Editor.app")
+        let apps = [
+            App(pid: 1, bundleID: "editor", bundleURL: url, regular: true, launched: nil),
+            App(pid: 4, bundleID: "browser", bundleURL: nil, regular: true, launched: nil),
+            App(pid: 9, bundleID: "editor", bundleURL: url, regular: true, launched: nil),
+            App(pid: 10, bundleID: "helper", bundleURL: url.appendingPathComponent("Contents/Helpers/Other.app"),
+                regular: false, launched: nil),
+            App(pid: 11, bundleID: "editor.helper", bundleURL: URL(fileURLWithPath: "/Applications/Editor.app2"),
+                regular: false, launched: nil)
+        ]
+        let roots = AppEnergy.roots(apps.reversed())
+        precondition(roots == [1: 1, 4: 4, 9: 1, 10: 1])
+        let parents: [pid_t: pid_t] = [1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 7, 7: 6, 8: 0, 12: 10]
+        precondition(AppEnergy.owners(parents: parents, roots: roots) ==
+                     [1: 1, 2: 1, 3: 1, 4: 4, 5: 4, 9: 1, 10: 1, 12: 1])
         var monitor = AppEnergy()
         var now = Date(timeIntervalSince1970: 1_700_000_000)
-        typealias Counter = AppEnergy.Counter
         func counters(_ tick: UInt64, _ start: UInt64 = 1) -> [pid_t: Counter] {
             [1: Counter(app: 1, start: start, nanojoules: tick * 1_000_000_000),
              2: Counter(app: 1, start: 2, nanojoules: tick * 2_000_000_000),
@@ -367,39 +416,93 @@ struct AdaptiveTests {
             return monitor.record(readings, at: now)
         }
         precondition(poll([:]) == .unavailable)
-        precondition(poll(counters(0)) == .unavailable)
         precondition(poll(counters(1)) == .measuring)
-        precondition(poll(counters(2)) == .measuring)
-        precondition(poll(counters(3)) == .ready([.init(id: 1, watts: 1.5)]))
-        precondition(poll(counters(4, 9)) == .ready([])) // PID reused
-        precondition(poll(counters(5, 9)) == .ready([]))
-        precondition(poll(counters(6, 9), gap: 10) == .measuring)
-        precondition(poll(counters(1, 9)) == .unavailable) // reset
-        precondition(poll(counters(1, 9)) == .unavailable) // all stalled
+        precondition(poll(counters(2)) == .ready([.init(id: 1, watts: 1.5), .init(id: 4, watts: 0.25)]))
+        precondition(poll(counters(3, 9)) == .ready([.init(id: 4, watts: 0.25)])) // owner PID reused
+        precondition(poll(counters(4, 9), gap: 10) == .measuring)
+        precondition(poll(counters(1, 9)) == .measuring) // reset
+        precondition(poll(counters(1, 9)) == .ready([])) // valid, idle
         func many(_ tick: UInt64) -> [pid_t: Counter] {
             var result: [pid_t: Counter] = [:]
-            for pid: pid_t in 20...24 {
-                result[pid] = Counter(app: pid, start: 1, nanojoules: UInt64(pid - 19) * tick * 2_000_000_000)
+            for pid: pid_t in 20...26 {
+                result[pid] = Counter(app: pid, start: 1, nanojoules: UInt64(min(pid - 19, 6)) * tick * 2_000_000_000)
             }
             return result
         }
         _ = poll(many(1))
-        _ = poll(many(2))
-        precondition(poll(many(3)) == .ready([.init(id: 24, watts: 5), .init(id: 23, watts: 4),
-                                               .init(id: 22, watts: 3)]))
-        var popup = PopupAppEnergy()
+        precondition(poll(many(2)) == .ready([.init(id: 25, watts: 6), .init(id: 26, watts: 6),
+            .init(id: 24, watts: 5), .init(id: 23, watts: 4), .init(id: 22, watts: 3)]))
+        precondition(AppEnergy.Reading(id: 1, watts: 0.002).formatted == "<0.01 W")
+        let launch = now.addingTimeInterval(-90)
+        func helper(_ tick: UInt64, launched: Date) -> [pid_t: Counter] {
+            [2: Counter(app: 1, start: 2, nanojoules: tick * 250_000_000, ownerLaunch: launched)]
+        }
+        _ = poll(helper(1, launched: launch))
+        precondition(poll(helper(2, launched: launch), gap: 0.5) == .ready([.init(id: 1, watts: 0.5)]))
+        precondition(poll(helper(3, launched: now), gap: 0.5) == .measuring)
+        var popup = AppEnergy()
         for tick in 0...12 {
             now.addTimeInterval(0.5)
             let counter = Counter(app: 1, start: 1, nanojoules: UInt64(tick + 1) * 1_000_000_000)
             let state = popup.record([1: counter], at: now)
-            precondition(state == (tick < 8 ? .measuring : .ready([.init(id: 1, watts: 2)])))
+            precondition(state == (tick == 0 ? .measuring : .ready([.init(id: 1, watts: 2)])))
         }
         precondition(popup.record(counters(12), at: now.addingTimeInterval(6)) == .measuring)
         precondition(popup.record([:], at: now.addingTimeInterval(6.5)) == .unavailable)
-        print("App energy tests passed for grouping, bursts, PID reuse, missing counters, gaps and ranking")
+        // A short-lived worker contributes while in the window, then expires.
+        monitor = AppEnergy()
+        _ = poll(counters(1))
+        _ = poll(counters(2), gap: 0.5)
+        let idle = [pid_t(1): counters(2)[1]!]
+        precondition(poll(idle, gap: 0.5) == .ready([.init(id: 1, watts: 3)]))
+        precondition(poll(idle, gap: 2) == .ready([]))
+        print("Top apps passed for grouping, missing parents, low power, idle, short jobs, PID reuse and ranking")
+    }
+
+    static func testSupplementalGPU() {
+        let sensors = SensorManager()
+        let engine = ProfileEngine()
+        let controller = FakeController()
+        let applier = ProfileApplier(sensorManager: sensors, profileEngine: engine, fanController: controller)
+        applier.start()
+        defer { applier.stop() }
+        engine.switchProfile(.adaptive)
+        engine.setBoostEnabled(true)
+        let now = Date()
+        let data: [String: Float] = ["Tg0j": 105, "Tp09": 39, "FNum": 2, "F0Ac": 0, "F1Ac": 0,
+                                     "F0Mx": 7826, "F1Mx": 7826, "Ts0P": 31, "TB1T": 30]
+        sensors.cpuTemp = 39
+        sensors.keyboardTemp = 31
+        for i in 0...3 {
+            sensors.recordMonitoring(data, source: .ac, at: now.addingTimeInterval(Double(i * 2)))
+            NotificationCenter.default.post(name: .chillSensorReadingsDidUpdate, object: sensors)
+        }
+        precondition(sensors.displayedGPU == 105 && sensors.monitor.temperatures.count == 4)
+        precondition(sensors.monitor.gpu == nil && sensors.currentReading().gpuTemp == 0)
+        precondition(!sensors.adaptiveHeat.active && controller.targets.isEmpty && engine.boost == .armed)
+        precondition(sensors.history.samples.last?.values[.gpu] == 105)
+        precondition(sensors.curveTemperature(for: "Tg05") == 0)
+        precondition(sensors.curveTemperature(for: "Ts0P") == 31)
+        precondition(sensors.curveTemperature(for: "Tp09") == 39)
+        sensors.recordMonitoring(["Tg0j": .nan], source: .ac, at: now.addingTimeInterval(8))
+        precondition(sensors.displayedGPU == 0 && sensors.history.samples.last?.values[.gpu] == nil)
+        precondition(sensors.curveTemperature(for: "Tp09") == 0)
+        let legacy = MonitorSnapshot(["Tg05": 60, "Tg0j": 120])
+        precondition(legacy.gpu == 60 && legacy.displayGPU == 60 && legacy.supplementalGPU == nil)
+        print("Supplemental GPU history, unavailability, curve input and boost isolation passed")
     }
 
     static func testProfiles() {
+        var full = FanProfile.maximum
+        precondition(full.suggestedPoint?.tempCelsius == 104 && full.suggestedPoint?.rpmPercent == 1)
+        full.curve = (25...105).map { TempCurvePoint(temp: Float($0), rpmPercent: 1) }
+        precondition(full.suggestedPoint == nil)
+        full.curve = [TempCurvePoint(temp: 25, rpmPercent: 0.2), TempCurvePoint(temp: 105, rpmPercent: 1)]
+        precondition(abs(full.suggestedPoint!.rpmPercent - 0.99) < 0.001)
+        precondition(PowerMonitor.percentage(current: 0, maximum: 100) == 0)
+        precondition(PowerMonitor.percentage(current: 45, maximum: 90) == 50)
+        precondition(PowerMonitor.percentage(current: 101, maximum: 100) == nil)
+        precondition(PowerMonitor.percentage(current: 40, maximum: 0) == nil)
         precondition(FanProfile.auto.id.uuidString == "10000000-0000-0000-0000-000000000001")
         precondition(FanProfile.quickProfiles == [.auto, .adaptive, .performance, .maximum])
         precondition(FanProfile.allBuiltIn.last == .maximum)
@@ -485,6 +588,104 @@ struct AdaptiveTests {
         precondition(!sample(65, gap: -1))
     }
 
+    static func testBoostRamp() {
+        let sensors = SensorManager()
+        let engine = ProfileEngine()
+        let controller = FakeController()
+        let applier = ProfileApplier(sensorManager: sensors, profileEngine: engine, fanController: controller)
+        applier.start()
+        defer { applier.stop() }
+        engine.switchProfile(.adaptive)
+        engine.setBoostEnabled(true)
+        var now = Date(timeIntervalSince1970: 0)
+        func poll(_ cpu: Float, gpu: Float = 55, speed: Float = 2400) {
+            now.addTimeInterval(2)
+            sensors.recordMonitoring(["FNum": 1, "F0Mx": 6000, "F0Ac": speed, "Tp09": cpu, "Tg05": gpu],
+                                     source: .unknown, at: now)
+            NotificationCenter.default.post(name: .chillSensorReadingsDidUpdate, object: sensors)
+        }
+        poll(85)
+        poll(85)
+        precondition(controller.targets.isEmpty)
+        poll(85)
+        poll(85)
+        poll(85)
+        precondition(controller.targets == [2700, 3000, 3300])
+        for cpu: Float in [85, 86, 84, 85, 84, 86, 85] { poll(cpu) }
+        precondition(controller.targets.count == 3) // no hunting near the trigger
+        poll(90)
+        poll(90)
+        precondition(controller.targets.suffix(2) == [3900, 4500])
+        poll(90, gpu: 95)
+        precondition(controller.targets.last == 6000)
+        poll(85)
+        poll(85)
+        poll(85)
+        precondition(controller.targets.last == 6000)
+        poll(85)
+        precondition(controller.targets.last == 5760)
+        poll(107)
+        precondition(controller.targets.last == 6000)
+        for _ in 0...10 { poll(74) }
+        precondition(engine.boost == .armed && controller.releases == 2)
+        // A new session starts at the new tachometer speed, not a stale maximum.
+        for _ in 0..<3 { poll(85, speed: 4200) }
+        precondition(controller.targets.last == 4500)
+        engine.setBoostEnabled(false)
+        precondition(controller.releases == 3)
+
+        let pair = MonitorSnapshot(["FNum": 2, "F0Mx": 7200, "F1Mx": 6000, "F0Ac": 0, "F1Ac": 5100])
+        var ramp = AdaptiveBoostRamp(snapshot: pair)!
+        ramp.advance(temperature: 85, at: now)
+        precondition(ramp.targets == [2880, 5400])
+        for temperature: Float in [88, 90, 92, 94, 95, 91, 85, 79, 72, 70, 69, 66] {
+            now.addTimeInterval(2)
+            ramp.advance(temperature: temperature, at: now)
+            precondition((2880...7200).contains(ramp.targets[0]))
+            precondition((5100...6000).contains(ramp.targets[1]))
+            if temperature == 95 { precondition(ramp.targets == [7200, 6000]) }
+        }
+        precondition(AdaptiveBoostRamp(snapshot: MonitorSnapshot(["FNum": 1, "F0Ac": 0])) == nil)
+        var nearLimit = AdaptiveBoostRamp(snapshot: MonitorSnapshot([
+            "FNum": 1, "F0Mx": 6000.75, "F0Ac": 6000.6
+        ]))!
+        nearLimit.advance(temperature: 85, at: now)
+        precondition(nearLimit.targets == [6000.75])
+        print("Auto Boost ramp passed for sustained heat, jitter, spikes, cooldown, restart and unequal fan limits")
+    }
+
+    static func testRampReplies() {
+        let sensors = SensorManager()
+        let engine = ProfileEngine()
+        let controller = FakeController()
+        let applier = ProfileApplier(sensorManager: sensors, profileEngine: engine, fanController: controller)
+        applier.start()
+        defer { applier.stop() }
+        engine.switchProfile(.adaptive)
+        engine.setBoostEnabled(true)
+        var now = Date(timeIntervalSince1970: 0)
+        func poll(_ cpu: Float) {
+            now.addTimeInterval(2)
+            sensors.recordMonitoring(["FNum": 2, "F0Mx": 6000, "F1Mx": 8000, "F0Ac": 2400, "F1Ac": 3200,
+                                      "Tp09": cpu], source: .unknown, at: now)
+            NotificationCenter.default.post(name: .chillSensorReadingsDidUpdate, object: sensors)
+        }
+        for _ in 0..<3 { poll(85) }
+        controller.deferReplies = true
+        poll(85)
+        poll(90)
+        precondition(controller.targets == [2700, 3600, 3000, 4000])
+        poll(95) // urgent targets go through even if the previous replies are late
+        poll(95)
+        precondition(controller.targets == [2700, 3600, 3000, 4000, 6000, 8000])
+        controller.replies.removeLast()(true)
+        controller.replies.removeFirst()(false)
+        precondition(engine.boost == .failed && controller.releases == 2)
+        controller.replies.forEach { $0(true) }
+        poll(107)
+        precondition(controller.targets.count == 6 && engine.boost == .failed)
+    }
+
     static func testBoost() {
         let sensors = SensorManager()
         let engine = ProfileEngine()
@@ -530,6 +731,8 @@ struct AdaptiveTests {
         precondition(controller.releases == 1)
         poll(cool)
         precondition(engine.boost == .armed && controller.releases == 2)
+        precondition(controller.targets.count > 2 && controller.targets.last! < 6800)
+        controller.targets.removeAll() // start counting again after the cooldown steps
         var gpu = cool
         gpu["Tg05"] = 96
         poll(gpu)
@@ -537,7 +740,7 @@ struct AdaptiveTests {
         poll(gpu)
         precondition(engine.boost == .failed && controller.releases == 3)
         poll(hot)
-        precondition(controller.targets.count == 4) // no retry after dropout
+        precondition(controller.targets == [7200, 6800]) // no retry after dropout
         engine.setBoostEnabled(true)
         poll(hot)
         engine.setBoostEnabled(false)
@@ -550,18 +753,20 @@ struct AdaptiveTests {
         precondition(engine.boost == .failed && controller.releases == 5)
         controller.replies.removeFirst()(true)
         poll(hot)
-        precondition(controller.targets.count == 8 && engine.boost == .failed)
+        precondition(controller.targets.count == 6 && engine.boost == .failed)
         engine.setBoostEnabled(true)
         poll(hot)
         engine.switchProfile(.auto)
         controller.replies.forEach { $0(true) }
         poll(hot)
-        precondition(engine.boost == .off && controller.releases == 6 && controller.targets.count == 10)
+        precondition(engine.boost == .off && controller.releases == 6 && controller.targets.count == 8)
         controller.deferReplies = false
         engine.switchProfile(.adaptive)
+        precondition(engine.boost == .armed && controller.targets.count == 8)
+        controller.hasAutoAcknowledgement = false
         poll(hot)
-        precondition(controller.targets.count == 10)
-        engine.setBoostEnabled(true)
+        precondition(controller.targets.count == 8)
+        controller.hasAutoAcknowledgement = true
         poll(["Tp09": 99, "FNum": 1, "F0Ac": 0, "F0Mx": 5600])
         precondition(controller.targets.last == 5600 && engine.boost == .active)
         sensors.didWake()

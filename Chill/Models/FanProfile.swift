@@ -157,6 +157,24 @@ struct FanProfile: Codable, Identifiable, Hashable {
     var usesAutomaticFanControl: Bool { id == BuiltInID.auto || isAdaptive }
     var usesMaximumFanSpeed: Bool { id == BuiltInID.maximum }
 
+    /// Suggest a free whole degree without changing the curve's shape.
+    var suggestedPoint: TempCurvePoint? {
+        let sorted = curve.sorted { $0.tempCelsius < $1.tempCelsius }
+        let taken = Set(sorted.map { Int($0.tempCelsius.rounded()) })
+        let preferred = min((taken.max() ?? 80) + 5, 105)
+        guard let degree = (25...105).reversed().first(where: { $0 <= preferred && !taken.contains($0) })
+        else { return nil }
+        let t = Float(degree)
+        guard let low = sorted.last(where: { $0.tempCelsius < t }) else {
+            return TempCurvePoint(temp: t, rpmPercent: sorted.first?.rpmPercent ?? 0.55)
+        }
+        guard let high = sorted.first(where: { $0.tempCelsius > t }) else {
+            return TempCurvePoint(temp: t, rpmPercent: low.rpmPercent)
+        }
+        let fraction = (t - low.tempCelsius) / (high.tempCelsius - low.tempCelsius)
+        return TempCurvePoint(temp: t, rpmPercent: low.rpmPercent + fraction * (high.rpmPercent - low.rpmPercent))
+    }
+
     // MARK: - Persistence
 
     static var quickProfiles: [FanProfile] {

@@ -3,6 +3,7 @@ import SwiftUI
 
 class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
+    private var sizedMode: MenuBarDisplayMode?
     private var popover: NSPopover?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
@@ -57,7 +58,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     }
 
     @objc private func willSleep(_ notification: Notification) {
-        if profileEngine.boost.enabled { profileEngine.setBoostEnabled(false) }
+        profileEngine.suspendBoostForSleep()
     }
 
     @objc private func didWake(_ notification: Notification) {
@@ -167,7 +168,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         window.title = "Chill Settings"
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: settingsView)
+        // AppKit owns the resizable window. Sensor values and tab contents
+        // must not renegotiate its size after the window has been centered.
+        let host = NSHostingController(rootView: settingsView)
+        host.sizingOptions = []
+        host.view.frame = NSRect(x: 0, y: 0, width: 860, height: 620)
+        window.contentViewController = host
+        window.contentMinSize = NSSize(width: 820, height: 560)
+        window.setContentSize(host.view.frame.size)
         window.center()
         window.delegate = self
         settingsWindow = window
@@ -346,6 +354,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
             let temp = sensorManager.displayedCPU > 0 ? "\(Int(sensorManager.displayedCPU.rounded()))°" : "-°"
             let rpm = sensorManager.monitor.fan0.map(String.init) ?? "-"
             title = "\(temp) \(rpm)"
+        }
+        let mode = settingsStore.menuBarDisplayMode
+        if sizedMode != mode {
+            // Reserve the widest reading for this mode so 99° → 100° and
+            // stopped fans cannot shift the menu item or its popup anchor.
+            let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            button.font = font
+            let sample: String
+            switch mode {
+            case .iconOnly: sample = ""
+            case .temperature: sample = "125°"
+            case .rpm: sample = "20000"
+            case .temperatureAndRPM: sample = "125° 20000"
+            }
+            let width = (sample as NSString).size(withAttributes: [.font: font]).width
+            statusItem?.length = sample.isEmpty ? NSStatusItem.squareLength
+                : ceil(width + (button.image?.size.width ?? 0) + 18)
+            sizedMode = mode
         }
         if button.title != title {
             button.title = title

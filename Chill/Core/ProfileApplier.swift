@@ -28,7 +28,8 @@ final class ProfileApplier {
     private var wasAutomatic = false
     private var commandInFlight = false
     private var pendingTargets: [Float]?
-    private var boostLimits: [Float]?
+    private var boostRamp: AdaptiveBoostRamp?
+    private var outstandingBoostCommands = 0
     private var boostUsesGPU = false
     private var boostGeneration: UInt64 = 0
     private var boostDeadline: DispatchWorkItem?
@@ -139,44 +140,49 @@ final class ProfileApplier {
         let heat = sensorManager.adaptiveHeat
         let snapshot = sensorManager.monitor
         guard fanController.isHelperConnected, snapshot.cpu != nil,
+              let temperature = heat.temperature, let sampleDate = heat.lastPoll,
               let limits = snapshot.confirmedFanLimits,
               !boostUsesGPU || snapshot.gpu != nil else {
             endBoost(.failed)
             return
         }
-        if let boostLimits {
-            guard limits == boostLimits else { endBoost(.failed); return }
+        if let ramp = boostRamp {
+            guard limits == ramp.limits else { endBoost(.failed); return }
             guard heat.active else { endBoost(.armed); return }
             if snapshot.gpu != nil { boostUsesGPU = true }
-            // New samples cannot extend the initial acknowledgement deadline.
-            if profileEngine.boost == .active { refreshBoostDeadline() }
-            return
+            // Never queue ordinary steps behind slow replies. A new heat
+            // spike can supersede a lower target on the helper's serial queue.
+            if outstandingBoostCommands > 0 {
+                guard temperature >= AdaptiveHeat.fullSpeedTemperature, ramp.targets != limits else { return }
+            }
+        } else {
+            guard heat.active, !heat.cooling, fanController.hasAutoAcknowledgement,
+                  !commandInFlight, let ramp = AdaptiveBoostRamp(snapshot: snapshot) else { return }
+            boostRamp = ramp
+            boostUsesGPU = snapshot.gpu != nil
+            profileEngine.updateBoost(.starting)
         }
-        guard heat.active, !heat.cooling, let temperature = heat.temperature,
-              fanController.hasAutoAcknowledgement, !commandInFlight else { return }
 
-        // At 85°C and above Performance requests the verified maximum on
-        // each fan. Hold that target through cooldown, then relinquish control.
-        let targets = limits.map {
-            profileEngine.computeTargetRPM(for: temperature, maxRPM: $0, profile: .performance)
-        }
-        guard targets == limits else { return }
-        boostLimits = limits
-        boostUsesGPU = snapshot.gpu != nil
-        profileEngine.updateBoost(.starting)
+        // Only acknowledged batches can extend the six-second deadline.
+        if outstandingBoostCommands == 0 { refreshBoostDeadline() }
+        let previous = boostRamp?.targets ?? []
+        boostRamp?.advance(temperature: temperature, at: sampleDate)
+        guard let targets = boostRamp?.targets else { return }
+        let changed = targets.indices.filter { previous.isEmpty || targets[$0] != previous[$0] }
+        outstandingBoostCommands += changed.count
         let generation = boostGeneration
-        refreshBoostDeadline()
-        var remaining = targets.count
-        for (index, target) in targets.enumerated() {
+        for index in changed {
             guard boostGeneration == generation else { return }
-            fanController.setFanMode(manual: true, fanIndex: index, targetRPM: target) { [weak self] success in
+            fanController.setFanMode(manual: true, fanIndex: index, targetRPM: targets[index]) { [weak self] success in
                 guard let self, self.boostGeneration == generation else { return }
                 guard success, self.fanController.isHelperConnected else {
                     self.endBoost(.failed)
                     return
                 }
-                remaining -= 1
-                if remaining == 0 { self.profileEngine.updateBoost(.active) }
+                self.outstandingBoostCommands -= 1
+                if self.outstandingBoostCommands == 0, self.profileEngine.boost == .starting {
+                    self.profileEngine.updateBoost(.active)
+                }
             }
         }
     }
@@ -195,11 +201,12 @@ final class ProfileApplier {
     }
 
     private func endBoost(_ state: ProfileEngine.BoostState, release: Bool = true) {
-        guard boostLimits != nil else { return }
+        guard boostRamp != nil else { return }
         boostGeneration &+= 1
         boostDeadline?.cancel()
         boostDeadline = nil
-        boostLimits = nil
+        boostRamp = nil
+        outstandingBoostCommands = 0
         boostUsesGPU = false
         profileEngine.updateBoost(state)
         if release { fanController.setAutoMode { _ in } }

@@ -143,7 +143,18 @@ final class SensorManager {
     var monitor: MonitorSnapshot { observeRevision(); return snapshot }
     var isFanless: Bool { monitor.count == 0 }
     var displayedCPU: Float { displayedTemperature(SMCKey.cpuComplex, fallback: cpuTemp) }
-    var displayedGPU: Float { displayedTemperature(SMCKey.gpuDie, fallback: gpuTemp) }
+    var displayedGPU: Float { monitor.supplementalGPU?.value ?? displayedTemperature(SMCKey.gpuDie, fallback: gpuTemp) }
+
+    /// Chart the same smoothed input as the curve. A stale control value or
+    /// an experimental display-only GPU sensor must not create a live marker.
+    func curveTemperature(for key: String) -> Float {
+        let standard: String
+        switch key {
+        case SMCKey.gpuDie, SMCKey.keyboardTemp, SMCKey.batteryTemp: standard = key
+        default: standard = SMCKey.cpuComplex
+        }
+        return monitor.temperatures.contains(standard) ? currentReading().value(for: standard) : 0
+    }
     var displayedKeyboard: Float { displayedTemperature(SMCKey.keyboardTemp, fallback: keyboardTemp) }
     var displayedBattery: Float { displayedTemperature(SMCKey.batteryTemp, fallback: batteryTemp) }
 
@@ -293,6 +304,9 @@ final class SensorManager {
                 self.invalidateMonitoring(at: now)
                 return
             }
+            // Supplemental telemetry must never turn an otherwise empty
+            // control poll into a successful reading or affect fan count.
+            let hasStandardReadings = readings.keys.contains { !M5ProGPUReader.candidates.contains($0) }
             if self.popupVisible {
                 for key in [SMCKey.cpuComplex, SMCKey.gpuDie, SMCKey.keyboardTemp, SMCKey.batteryTemp] {
                     self.popupTemps[key] = self.acceptedTemperature(readings[key], current: self.popupTemps[key] ?? 0)
@@ -304,7 +318,7 @@ final class SensorManager {
                 self.snapshot = MonitorSnapshot(readings)
                 self.refreshPower(source: source, at: now, displayOnly: true)
                 self.publishRevision()
-                NotificationCenter.default.post(name: readings.isEmpty ? .chillMonitorUnavailable : .chillDisplayReadingsDidUpdate, object: self)
+                NotificationCenter.default.post(name: hasStandardReadings ? .chillDisplayReadingsDidUpdate : .chillMonitorUnavailable, object: self)
                 return
             }
             self.recordMonitoring(readings, source: source, at: now)
@@ -320,9 +334,9 @@ final class SensorManager {
             self.rawCPUTemp = self.acceptedTemperature(readings[SMCKey.cpuComplex], current: self.rawCPUTemp)
             self.rawGPUTemp = self.acceptedTemperature(readings[SMCKey.gpuDie], current: self.rawGPUTemp)
             self.rawBatteryTemp = self.acceptedTemperature(readings[SMCKey.batteryTemp], current: self.rawBatteryTemp)
-            self.updateFanCount(from: readings)
+            if hasStandardReadings { self.updateFanCount(from: readings) }
             self.rawIsThrottling = self.rawCPUTemp > 95
-            if readings.isEmpty {
+            if !hasStandardReadings {
                 if self.uiUpdatesEnabled { self.publishRevision() }
                 NotificationCenter.default.post(name: .chillMonitorUnavailable, object: self)
             } else {

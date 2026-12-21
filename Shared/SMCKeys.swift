@@ -100,3 +100,41 @@ enum SMCKey {
         }
     }
 }
+
+/// Supplemental monitoring only. Keep these keys out of the profile sensor
+/// picker and never alias them to the GPU key used for fan control.
+struct M5ProGPUReader {
+    static let candidates = ["Tg0j", "Tg0U", "Tg0X", "Tg0d", "Tg0g", "Tg1Y", "Tg1c", "Tg1g"]
+    private let supported: Bool
+    private var selected: String?
+    private var retryAfter: TimeInterval = 0
+
+    init(model: String) {
+        supported = model == "Mac17,9" || model == "Mac17,8"
+    }
+
+    static func machineModel() -> String {
+        var size = 256
+        var model = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &model, &size, nil, 0) == 0,
+              size > 0, size <= model.count, model[size - 1] == 0 else { return "" }
+        return String(cString: model)
+    }
+
+    mutating func read(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                       using fetch: (String) -> Float?) -> (key: String, value: Float)? {
+        guard supported, uptime >= retryAfter else { return nil }
+        if let selected, let value = fetch(selected), (10...125).contains(value) {
+            return (selected, value)
+        }
+        for key in Self.candidates where key != selected {
+            if let value = fetch(key), (10...125).contains(value) {
+                selected = key
+                return (key, value)
+            }
+        }
+        selected = nil
+        retryAfter = uptime + 30
+        return nil
+    }
+}

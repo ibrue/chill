@@ -100,7 +100,9 @@ func query(_ key: String, info: SMCKeyInfoData? = nil) -> SMCParamStruct? {
     guard result == KERN_SUCCESS, length == size, output.result == 0 else { return nil }
     return output
 }
-for key in ["F0Ac", "F0Mx", "F1Ac", "F1Mx", "FNum", "Ts0P", "Ts0S", "Tp09", "TCXC", "Tp01", "Tp05", "Tp0D", "Tp0H", "Tp0L", "Tp0P", "Tp0T", "Tp0X", "Tp0b", "Tp0f", "Tp0j", "Tp0n", "Tp0r", "Tp0v", "Tp0z", "Tp1h", "Tp1t", "Tp1p", "Tp1l", "TC0D", "Tg05", "TG0D", "TB1T", "TA0P", "PSTR"] {
+let gpuKeys = ["Tg05", "TG0D", "Tg0j", "Tg0U", "Tg0X", "Tg0d", "Tg0g", "Tg1Y", "Tg1c", "Tg1g"]
+let otherKeys = ["F0Ac", "F0Mx", "F1Ac", "F1Mx", "FNum", "Ts0P", "Ts0S", "Tp09", "TCXC", "Tp01", "Tp05", "Tp0D", "Tp0H", "Tp0L", "Tp0P", "Tp0T", "Tp0X", "Tp0b", "Tp0f", "Tp0j", "Tp0n", "Tp0r", "Tp0v", "Tp0z", "Tp1h", "Tp1t", "Tp1p", "Tp1l", "TC0D", "TB1T", "TA0P", "PSTR"]
+for key in (CommandLine.arguments.contains("--gpu-only") ? gpuKeys : otherKeys + gpuKeys) {
     guard let info = query(key)?.keyInfo else { continue }
     print(key, typeString(info.dataType), info.dataSize)
     guard (1...32).contains(info.dataSize), let data = query(key, info: info) else { continue }

@@ -15,17 +15,29 @@ final class ProfileEngine {
         var controlling: Bool { self == .starting || self == .active }
     }
 
-    // Deliberately session-only. A rule, launch or re-selection never opts in.
+    // Remember only the user's choice, never an active session or RPM target.
+    private static let boostKey = "adaptiveAutoBoostEnabled"
+    private var prefersBoost: Bool {
+        didSet { defaults?.set(prefersBoost, forKey: Self.boostKey) }
+    }
     private(set) var boost: BoostState = .off
 
     func setBoostEnabled(_ enabled: Bool) {
         guard activeProfile.isAdaptive, enabled != boost.enabled else { return }
+        prefersBoost = enabled
         boost = enabled ? .armed : .off
         if !enabled { NotificationCenter.default.post(name: .chillBoostDisabled, object: self) }
     }
 
+    func suspendBoostForSleep() {
+        guard boost.enabled else { return }
+        boost = .off
+        NotificationCenter.default.post(name: .chillBoostDisabled, object: self)
+    }
+
     func updateBoost(_ state: BoostState) {
         guard activeProfile.isAdaptive, boost.enabled else { return }
+        if state == .failed { prefersBoost = false }
         boost = state
     }
 
@@ -46,6 +58,7 @@ final class ProfileEngine {
 
     init(defaults: UserDefaults? = nil) {
         self.defaults = defaults
+        prefersBoost = defaults?.bool(forKey: Self.boostKey) ?? false
         rulesPaused = defaults?.bool(forKey: "appRulesPaused") ?? false
     }
 
@@ -138,7 +151,7 @@ final class ProfileEngine {
         }
         selectedProfile = profile
         lastRPMDecreaseTime = Date()
-        notifyIfActiveProfileChanged(from: previousID)
+        notifyIfActiveProfileChanged(from: previousID, userSelected: true)
     }
 
     func resumeRules() {
@@ -157,9 +170,15 @@ final class ProfileEngine {
         notifyIfActiveProfileChanged(from: previousID)
     }
 
-    private func notifyIfActiveProfileChanged(from previousID: UUID) {
-        guard activeProfile.id != previousID else { return }
-        boost = .off
+    private func notifyIfActiveProfileChanged(from previousID: UUID, userSelected: Bool = false) {
+        let changed = activeProfile.id != previousID
+        if changed { boost = .off }
+        // App rules and wake events never re-arm cooling. A manual selection
+        // still waits for a fresh control poll and confirmed Auto.
+        if userSelected, activeProfile.isAdaptive, prefersBoost, boost == .off {
+            boost = .armed
+        }
+        guard changed else { return }
         NotificationCenter.default.post(name: .chillActiveProfileDidChange, object: self)
     }
 }

@@ -6,6 +6,8 @@ struct MonitorSnapshot {
     let watts: Float?
     let cpu: Float?
     let gpu: Float?
+    let supplementalGPU: (key: String, value: Float)?
+    var displayGPU: Float? { gpu ?? supplementalGPU?.value }
     let confirmedFanLimits: [Float]?
     let temperatures: Set<String>
 
@@ -25,6 +27,10 @@ struct MonitorSnapshot {
         watts = power.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         cpu = readings[SMCKey.cpuComplex].flatMap { (10...125).contains($0) ? $0 : nil }
         gpu = readings[SMCKey.gpuDie].flatMap { (10...125).contains($0) ? $0 : nil }
+        supplementalGPU = gpu == nil ? M5ProGPUReader.candidates.lazy.compactMap { key -> (String, Float)? in
+            guard let value = readings[key], (10...125).contains(value) else { return nil }
+            return (key, value)
+        }.first : nil
         // An inferred fan count or cached/default maximum is fine for display,
         // but never authorize an automatic takeover with either.
         func limit(actual: String, maxKey: String) -> Float? {
@@ -42,14 +48,23 @@ struct MonitorSnapshot {
         } else {
             confirmedFanLimits = nil
         }
-        temperatures = Set([SMCKey.cpuComplex, SMCKey.gpuDie, SMCKey.keyboardTemp, SMCKey.batteryTemp]
+        var valid = Set([SMCKey.cpuComplex, SMCKey.gpuDie, SMCKey.keyboardTemp, SMCKey.batteryTemp]
             .filter { key in readings[key].map { (10...125).contains($0) } ?? false })
+        if let supplementalGPU { valid.insert(supplementalGPU.key) }
+        temperatures = valid
     }
 
     var fanStatus: String {
         if count == 0 { return "No fans reported" }
         if fan0 == nil && fan1 == nil { return "Unavailable" }
-        if fan0 == nil || (count == 2 && fan1 == nil) { return "Partial" }
+        if fan0 == nil || (count == 2 && fan1 == nil) || (count ?? 0) > 2 { return "Partial" }
         return "Available"
+    }
+
+    var fanSummary: String {
+        if count == 0 { return "Fanless" }
+        let first = fan0.map(String.init) ?? "—"
+        guard count == 2 else { return first }
+        return first + " / " + (fan1.map(String.init) ?? "—")
     }
 }

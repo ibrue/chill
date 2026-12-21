@@ -8,7 +8,7 @@ struct FanCurveChart: View {
     let curve: [TempCurvePoint]
     let currentTemp: Float
     var height: CGFloat = 130
-    var tempRange: ClosedRange<Float> = 25...100
+    var tempRange: ClosedRange<Float> = 20...105
 
     private let yGridStops: [Float] = [0.0, 0.25, 0.50, 0.75, 1.0]
     private let xGridStops: [Float] = [30, 50, 70, 90]
@@ -24,12 +24,12 @@ struct FanCurveChart: View {
                 line
                     .stroke(curveGradient, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                     .shadow(color: dotTint.opacity(0.35), radius: 4, x: 0, y: 1)
-                hereDot(in: geo.size)
+                if currentTemp > 0 { hereDot(in: geo.size) }
                 xAxisLabels(in: geo.size)
             }
         }
         .frame(height: height)
-        .accessibilityLabel("Fan curve, current temperature \(Int(currentTemp)) degrees")
+        .accessibilityLabel(currentTemp > 0 ? "Fan curve, current temperature \(Int(currentTemp.rounded())) degrees" : "Fan curve")
     }
 
     // MARK: - Geometry

@@ -1,8 +1,8 @@
 import Foundation
 
-/// Only the current user's processes. No command lines, paths or arguments.
+/// Only the current user's processes. No process command lines or arguments.
 enum AppEnergyReader {
-    static func read(apps: Set<pid_t>) async -> [pid_t: AppEnergy.Counter] {
+    static func read(apps: [AppEnergy.Application]) async -> [pid_t: AppEnergy.Counter] {
         let uid = getuid()
         let filter = UInt32(PROC_UID_ONLY)
         let bytes = proc_listpids(filter, uid, nil, 0)
@@ -22,9 +22,11 @@ enum AppEnergyReader {
                   info.pbsi_uid == uid else { continue }
             parents[pid] = pid_t(info.pbsi_ppid)
         }
-        let owners = AppEnergy.owners(parents: parents, apps: apps.intersection(parents.keys))
+        let roots = AppEnergy.roots(apps)
+        let owners = AppEnergy.owners(parents: parents, roots: roots)
+        let launches = Dictionary(apps.map { ($0.pid, $0.launched) }, uniquingKeysWith: { first, _ in first })
         var counters: [pid_t: AppEnergy.Counter] = [:]
-        for (pid, owner) in owners {
+        for (pid, owner) in owners where parents[pid] != nil {
             if Task.isCancelled { return [:] }
             var usage = rusage_info_v6()
             let result = withUnsafeMutablePointer(to: &usage) { pointer in
@@ -34,7 +36,7 @@ enum AppEnergyReader {
             }
             guard result == 0 else { continue }
             counters[pid] = AppEnergy.Counter(app: owner, start: usage.ri_proc_start_abstime,
-                                              nanojoules: usage.ri_energy_nj)
+                                              nanojoules: usage.ri_energy_nj, ownerLaunch: launches[owner] ?? nil)
         }
         return counters
     }

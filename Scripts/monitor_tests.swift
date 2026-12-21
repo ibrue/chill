@@ -6,6 +6,10 @@ struct MonitoringTests {
     static func main() {
         let dual = MonitorSnapshot(["FNum":2, "F0Ac":0, "F1Ac":3686.598, "Tp09":55])
         precondition(dual.fan0 == 0 && dual.fan1 == 3687 && dual.temperatures == ["Tp09"])
+        precondition(dual.fanSummary == "0 / 3687")
+        precondition(MonitorSnapshot(["FNum": 2, "F1Ac": 2500]).fanSummary == "— / 2500")
+        precondition(MonitorSnapshot(["FNum": 0]).fanSummary == "Fanless")
+        precondition(MonitorSnapshot(["FNum": 3, "F0Ac": 2000, "F1Ac": 2100]).fanStatus == "Partial")
         precondition(MonitorSnapshot(["FNum":0]).count == 0)
         precondition(MonitorSnapshot(["F0Ac":0]).count == 1)
         precondition(MonitorSnapshot(["F1Ac":3000]).count == 2)

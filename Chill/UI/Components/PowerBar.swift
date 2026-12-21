@@ -16,12 +16,14 @@ struct PowerBar: View {
                 } else if power.isOnAC && !power.isCharging {
                     Image(systemName: "powerplug.fill").foregroundStyle(Brand.calmText)
                     Text("AC")
-                } else {
+                } else if let percent = power.batteryPercent {
                     Image(systemName: power.isCharging ? "battery.100.bolt" : batteryIcon)
                         .foregroundStyle(batteryColor)
                         .accessibilityLabel(power.isCharging ? "Charging" : "On battery")
-                    Text("\(power.batteryPercent)%").monospacedDigit()
+                    Text("\(percent)%").monospacedDigit()
                     if power.isCharging { Text("Charging").font(Brand.labelFont).foregroundStyle(.secondary) }
+                } else {
+                    Text(power.isCharging ? "Charging" : "On battery")
                 }
             }
             .font(.system(size: 13, weight: .medium, design: .rounded))
@@ -77,7 +79,7 @@ struct PowerBar: View {
     }
 
     private var batteryIcon: String {
-        let p = power.batteryPercent
+        guard let p = power.batteryPercent else { return "battery.0" }
         if p > 75 { return "battery.100" }
         if p > 50 { return "battery.75" }
         if p > 25 { return "battery.50" }
@@ -85,8 +87,9 @@ struct PowerBar: View {
     }
 
     private var batteryColor: Color {
-        if power.isCharging || power.batteryPercent > 30 { return Brand.calmText }
-        return power.batteryPercent > 15 ? Brand.warmText : Brand.hotText
+        guard let percent = power.batteryPercent else { return .secondary }
+        if power.isCharging || percent > 30 { return Brand.calmText }
+        return percent > 15 ? Brand.warmText : Brand.hotText
     }
 }
 

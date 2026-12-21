@@ -173,7 +173,7 @@ private struct OverviewSettingsPage: View {
                 StatusMetricCard(title: "GPU", value: temp(sensorManager.displayedGPU), icon: "memorychip", tint: Brand.tierTextColor(for: sensorManager.displayedGPU))
                 StatusMetricCard(title: "Keyboard", value: temp(sensorManager.displayedKeyboard), icon: "keyboard", tint: Brand.tierTextColor(for: sensorManager.displayedKeyboard))
                 StatusMetricCard(title: "Battery", value: temp(sensorManager.displayedBattery), icon: "battery.75", tint: Brand.tierTextColor(for: sensorManager.displayedBattery))
-                StatusMetricCard(title: "Fan 0", value: sensorManager.monitor.fan0.map { "\($0) RPM" } ?? "-", icon: "fan", tint: fanController.isManualMode ? Brand.warmText : Brand.coolText)
+                StatusMetricCard(title: sensorManager.isFanless ? "Fans" : "Fans · RPM", value: sensorManager.monitor.fanSummary, icon: "fan", tint: fanController.isManualMode ? Brand.warmText : Brand.coolText)
                 StatusMetricCard(title: "Est. power", value: watts(sensorManager.systemWatts), icon: "bolt.fill", tint: Brand.warmText)
             }
 
@@ -190,7 +190,8 @@ private struct OverviewSettingsPage: View {
 
                     ActiveProfileStatus()
                     if !sensorManager.isFanless && !profileEngine.activeProfile.usesAutomaticFanControl {
-                        FanCurveChart(curve: profileEngine.activeProfile.curve, currentTemp: sensorManager.displayedCPU)
+                        FanCurveChart(curve: profileEngine.activeProfile.curve,
+                                      currentTemp: sensorManager.curveTemperature(for: profileEngine.activeProfile.primarySensor))
                     }
 
                     if sensorManager.isFanless {
@@ -204,7 +205,7 @@ private struct OverviewSettingsPage: View {
 
             HStack(spacing: 12) {
                 StatusMetricCard(title: "Helper", value: fanController.isHelperConnected ? "Online" : "Offline", icon: fanController.isHelperConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", tint: fanController.isHelperConnected ? Brand.calmText : Brand.hotText)
-                StatusMetricCard(title: "Power Source", value: powerMonitor.isOnAC ? "AC" : "\(powerMonitor.batteryPercent)%", icon: powerMonitor.isOnAC ? "powerplug.fill" : "battery.75", tint: powerMonitor.isOnAC ? Brand.coolText : Brand.calmText)
+                StatusMetricCard(title: "Power Source", value: powerMonitor.sourceLabel, icon: powerMonitor.isOnAC ? "powerplug.fill" : "battery.75", tint: powerMonitor.isOnAC ? Brand.coolText : Brand.calmText)
             }
         }
     }
@@ -334,7 +335,7 @@ private struct ProfilesSettingsPage: View {
                 }
             }
 
-            Text("Stock leaves cooling to macOS. Adaptive watches CPU and GPU temperatures and power use. Turn on Auto Boost in the popup for temporary Performance cooling while Adaptive is selected.")
+            Text("Stock leaves cooling to macOS. Adaptive watches CPU and GPU temperatures and power use. Auto Boost gradually raises fan speeds during sustained heat and requests full speed at 95°C.")
                 .font(.callout).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
                 ForEach(FanProfile.allBuiltIn.filter { !$0.usesAutomaticFanControl }) { profile in
@@ -396,15 +397,7 @@ private struct ProfilesSettingsPage: View {
             ProfileEditorView(profile: profile, isReadOnly: true)
         }
         .sheet(isPresented: $isCreatingProfile) {
-            ProfileEditorView(profile: FanProfile(
-                name: "Custom Profile",
-                sfSymbol: "fan.fill",
-                curve: [
-                    TempCurvePoint(temp: 40, rpmPercent: 0.30),
-                    TempCurvePoint(temp: 70, rpmPercent: 0.70),
-                    TempCurvePoint(temp: 90, rpmPercent: 1.00),
-                ]
-            )) { saved in
+            NewProfileView { saved in
                 _ = settingsStore.saveProfile(saved)
                 appMonitor.reloadRulesAndEvaluate()
             }
@@ -494,6 +487,9 @@ private struct DiagnosticsSettingsPage: View {
                     InfoRow(label: "Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")
                     InfoRow(label: "Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "Debug")
                     InfoRow(label: "Temperatures", value: sensors.monitor.temperatures.isEmpty ? "Unavailable" : "\(sensors.monitor.temperatures.count) of 4")
+                    if let gpu = sensors.monitor.supplementalGPU {
+                        InfoRow(label: "GPU sensor", value: "\(gpu.key) · experimental, display only")
+                    }
                     InfoRow(label: "Fan speeds", value: sensors.monitor.fanStatus)
                     InfoRow(label: "Bundle", value: Bundle.main.bundleIdentifier ?? ChillConstants.appBundleID)
                 }

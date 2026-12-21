@@ -25,7 +25,8 @@ struct MonitorHistory {
 
     mutating func record(_ readings: [String: Float], snapshot: MonitorSnapshot, at date: Date) {
         var values: [Metric: Double] = [:]
-        let keys: [Metric: String] = [.cpu: SMCKey.cpuComplex, .gpu: SMCKey.gpuDie,
+        values[.gpu] = snapshot.displayGPU.map(Double.init)
+        let keys: [Metric: String] = [.cpu: SMCKey.cpuComplex,
                                       .keyboard: SMCKey.keyboardTemp, .battery: SMCKey.batteryTemp]
         for (metric, key) in keys where snapshot.temperatures.contains(key) {
             values[metric] = readings[key].map(Double.init)

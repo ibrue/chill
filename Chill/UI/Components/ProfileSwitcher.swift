@@ -29,18 +29,36 @@ struct ProfileSwitcher: View {
                 }
             }
             .buttonStyle(.link)
-            .font(.system(size: 12, weight: .semibold))
+            .font(Brand.chipFont)
             .foregroundStyle(.secondary)
 
-            HStack(spacing: 6) {
-                ForEach(FanProfile.quickProfiles) { profile in
-                    ProfilePill(
-                        profile: profile,
-                        isSelected: profileEngine.activeProfile.id == profile.id,
-                        action: { profileEngine.switchProfile(profile) },
-                        compact: true
-                    )
-                }
+            ProfilePillRow(profileEngine: profileEngine, compact: true)
+        }
+    }
+}
+
+struct ProfilePillRow: View {
+    let profileEngine: ProfileEngine
+    var compact = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if #available(macOS 26, *), !reduceTransparency {
+            GlassEffectContainer(spacing: 0) { pills }
+        } else {
+            pills
+        }
+    }
+
+    private var pills: some View {
+        HStack(spacing: compact ? 6 : 8) {
+            ForEach(FanProfile.quickProfiles) { profile in
+                ProfilePill(
+                    profile: profile,
+                    isSelected: profileEngine.activeProfile.id == profile.id,
+                    action: { profileEngine.switchProfile(profile) },
+                    compact: compact
+                )
             }
         }
     }
@@ -51,25 +69,43 @@ struct ProfilePill: View {
     let isSelected: Bool
     let action: () -> Void
     var compact = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: compact ? 4 : 6) {
                 Image(systemName: profile.sfSymbol)
-                    .font(.system(size: 12, weight: .semibold))
-
                 Text(profile.name)
-                    .font(.system(size: 12, weight: .semibold))
             }
+            .font(Brand.chipFont)
             .lineLimit(1)
             .padding(.horizontal, compact ? 7 : 12)
-            .padding(.vertical, 6)
-            .background(isSelected ? Brand.primary : Color.gray.opacity(0.2))
-            .foregroundStyle(isSelected ? .white : .primary)
-            .cornerRadius(16)
+            .frame(height: 30)
+            .foregroundStyle(isSelected ? Brand.onPrimary : Color.primary)
+            .background { pillBackground }
+            .overlay(Capsule().strokeBorder(isSelected ? .white.opacity(0.55) : Brand.hairline, lineWidth: 1))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .animation(.easeInOut(duration: 0.2), value: isSelected)
+    }
+
+    @ViewBuilder
+    private var pillBackground: some View {
+        let gradient = LinearGradient(colors: [Brand.primary, Brand.secondary],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing)
+        let fill = isSelected ? AnyShapeStyle(gradient) : AnyShapeStyle(Brand.raisedFill)
+        let capsule = Capsule().fill(fill)
+        Group {
+            if #available(macOS 26, *), !reduceTransparency {
+                capsule.glassEffect(isSelected ? .regular.tint(Brand.primary).interactive()
+                                               : .regular.interactive(), in: .capsule)
+            } else {
+                capsule
+            }
+        }
+        .shadow(color: isSelected ? Brand.primary.opacity(0.35) : .clear, radius: 7, y: 4)
     }
 }
 

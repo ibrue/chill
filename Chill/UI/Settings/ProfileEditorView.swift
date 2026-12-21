@@ -17,7 +17,7 @@ struct ProfileEditorView: View {
 
     var body: some View {
         ZStack {
-            editorBackground
+            SettingsBackground()
 
             VStack(alignment: .leading, spacing: 16) {
                 header
@@ -33,30 +33,15 @@ struct ProfileEditorView: View {
             }
             .padding(18)
         }
+        .fontDesign(.rounded)
         .frame(minWidth: 620, minHeight: 640)
-    }
-
-    private var editorBackground: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Brand.primary.opacity(0.16), Brand.secondary.opacity(0.08), .black.opacity(0.02)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            if #available(macOS 15, *) {
-                Color.clear.background(.ultraThinMaterial)
-            } else {
-                VisualEffectView(material: .hudWindow)
-            }
-        }
-        .ignoresSafeArea()
     }
 
     private var header: some View {
         HStack(spacing: 12) {
             Image(systemName: draft.sfSymbol)
                 .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(Brand.primary)
+                .foregroundStyle(Brand.coolText)
                 .frame(width: 38, height: 38)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Brand.primary.opacity(0.16)))
 
@@ -73,7 +58,7 @@ struct ProfileEditorView: View {
     }
 
     private var profileInfoCard: some View {
-        GlassCard(cornerRadius: 16, padding: 14) {
+        GlassCard {
             VStack(alignment: .leading, spacing: 14) {
                 SettingsEditorTitle(icon: "person.crop.square", title: "Profile")
 
@@ -101,7 +86,7 @@ struct ProfileEditorView: View {
     }
 
     private var curveCard: some View {
-        GlassCard(cornerRadius: 16, padding: 14) {
+        GlassCard {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     SettingsEditorTitle(icon: "chart.xyaxis.line", title: "Fan Curve")
@@ -124,15 +109,15 @@ struct ProfileEditorView: View {
 
                 if let validationMessage {
                     Text(validationMessage)
-                        .font(.caption)
-                        .foregroundStyle(Brand.hot)
+                        .font(Brand.labelFont)
+                        .foregroundStyle(Brand.hotText)
                 }
             }
         }
     }
 
     private var hysteresisCard: some View {
-        GlassCard(cornerRadius: 16, padding: 14) {
+        GlassCard {
             VStack(alignment: .leading, spacing: 12) {
                 SettingsEditorTitle(icon: "timer", title: "Fan Smoothing")
 
@@ -140,13 +125,13 @@ struct ProfileEditorView: View {
                     Slider(value: $draft.hysteresisDegrees, in: 1...10, step: 0.5)
                         .disabled(isReadOnly)
                     Text("\(String(format: "%.1f", draft.hysteresisDegrees))s")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .font(Brand.cardTitleFont)
                         .monospacedDigit()
                         .frame(width: 44, alignment: .trailing)
                 }
 
                 Text("Chill waits this long before allowing fan speed to decrease, which avoids rapid RPM changes.")
-                    .font(.caption)
+                    .font(Brand.labelFont)
                     .foregroundStyle(.secondary)
             }
         }
@@ -276,7 +261,7 @@ private struct SettingsEditorTitle: View {
 
     var body: some View {
         Label(title, systemImage: icon)
-            .font(.system(size: 15, weight: .semibold, design: .rounded))
+            .font(Brand.cardTitleFont)
             .foregroundStyle(.primary)
     }
 }

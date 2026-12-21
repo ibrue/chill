@@ -22,9 +22,8 @@ struct PopoverView: View {
             if !sensorManager.isFanless { bottomRow }
             PowerControls()
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 14)
+        .padding(14)
+        .fontDesign(.rounded)
         .frame(width: 388)
         .fixedSize(horizontal: false, vertical: true)
         .background(backgroundLayer)
@@ -33,19 +32,8 @@ struct PopoverView: View {
     // MARK: - Pieces
 
     private var backgroundLayer: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Brand.primary.opacity(0.12), .black.opacity(0.001)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            if #available(macOS 15, *) {
-                Color.clear.background(.ultraThinMaterial)
-            } else {
-                VisualEffectView(material: .hudWindow)
-            }
-        }
-        .ignoresSafeArea()
+        GlassSurface(cornerRadius: 22, tint: Brand.primary.opacity(0.12))
+            .ignoresSafeArea()
     }
 
     private var header: some View {
@@ -59,7 +47,7 @@ struct PopoverView: View {
                 .disabled(!updateController.canCheckForUpdates)
             }
             iconButton("gear", help: "Settings", action: onOpenSettings)
-            iconButton("xmark", help: "Quit") { NSApplication.shared.terminate(nil) }
+            iconButton("power", help: "Quit") { NSApplication.shared.terminate(nil) }
         }
     }
 
@@ -68,23 +56,26 @@ struct PopoverView: View {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
+                .frame(width: 28, height: 28)
+                .background(Brand.raisedFill, in: Circle())
+                .overlay(Circle().strokeBorder(Brand.hairline, lineWidth: 1))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(help)
         .help(help)
     }
 
     private var powerFlowCard: some View {
-        GlassCard(cornerRadius: 16, padding: 12) {
+        GlassCard {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: profileEngine.activeProfile.sfSymbol)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Brand.primary)
+                        .foregroundStyle(Brand.coolText)
                     Text(sensorManager.isFanless ? "Monitoring" : profileEngine.activeProfile.name)
                         .lineLimit(1)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .font(Brand.cardTitleFont)
                     Spacer()
                     nowChip
                 }
@@ -99,29 +90,29 @@ struct PopoverView: View {
         HStack(spacing: 4) {
             Circle()
                 .fill(Brand.tierColor(for: sensorManager.displayedCPU))
-                .frame(width: 6, height: 6)
+                .frame(width: 7, height: 7)
             Text(sensorManager.displayedCPU > 0
                  ? String(format: "%.0f°C", sensorManager.displayedCPU)
                  : "-")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(Brand.chipFont)
                 .monospacedDigit()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(Capsule().fill(.white.opacity(0.08)))
+        .background(Brand.raisedFill, in: Capsule())
     }
 
     private var sensorRow: some View {
         HStack(spacing: 8) {
-            TempPill(icon: "cpu",        temp: sensorManager.displayedCPU,      label: "CPU")
-            TempPill(icon: "memorychip", temp: sensorManager.displayedGPU,      label: "GPU")
-            TempPill(icon: "keyboard",   temp: sensorManager.displayedKeyboard, label: "Kbd")
-            TempPill(icon: "battery.75", temp: sensorManager.displayedBattery,  label: "Bat")
+            TempPill(temp: sensorManager.displayedCPU, label: "CPU")
+            TempPill(temp: sensorManager.displayedGPU, label: "GPU")
+            TempPill(temp: sensorManager.displayedKeyboard, label: "Keyboard")
+            TempPill(temp: sensorManager.displayedBattery, label: "Battery")
         }
     }
 
     private var bottomRow: some View {
-        GlassCard(cornerRadius: 14, padding: 12) {
+        GlassCard {
             VStack(spacing: 10) {
                 HStack(spacing: 14) {
                     FanReadout(
@@ -149,10 +140,10 @@ struct ActiveProfileStatus: View {
 
     var body: some View {
         if sensors.isFanless {
-            Text("No fans reported").font(.caption).foregroundStyle(.secondary)
+            Text("No fans reported").font(Brand.labelFont).foregroundStyle(.secondary)
         } else {
             Text(controller.controlStatus)
-                .font(.caption).foregroundStyle(.secondary)
+                .font(Brand.labelFont).foregroundStyle(.secondary)
             if engine.activeProfile.isAdaptive {
                 Text(sensors.adaptiveState.message(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled))
                     .font(.callout)

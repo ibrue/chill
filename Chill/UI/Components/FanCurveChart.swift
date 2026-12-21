@@ -7,6 +7,7 @@ import SwiftUI
 struct FanCurveChart: View {
     let curve: [TempCurvePoint]
     let currentTemp: Float
+    var height: CGFloat = 130
     var tempRange: ClosedRange<Float> = 25...100
 
     private let yGridStops: [Float] = [0.0, 0.25, 0.50, 0.75, 1.0]
@@ -16,14 +17,18 @@ struct FanCurveChart: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 grid(in: geo.size)
-                curvePath(in: geo.size)
+                let line = curvePath(in: geo.size)
+                area(under: line, in: geo.size)
+                    .fill(LinearGradient(colors: [Brand.primary.opacity(0.30), Brand.primary.opacity(0)],
+                                         startPoint: .top, endPoint: .bottom))
+                line
                     .stroke(curveGradient, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                     .shadow(color: dotTint.opacity(0.35), radius: 4, x: 0, y: 1)
                 hereDot(in: geo.size)
                 xAxisLabels(in: geo.size)
             }
         }
-        .frame(height: 130)
+        .frame(height: height)
         .accessibilityLabel("Fan curve, current temperature \(Int(currentTemp)) degrees")
     }
 
@@ -33,7 +38,7 @@ struct FanCurveChart: View {
         let leftInset: CGFloat = 4
         let rightInset: CGFloat = 4
         let topInset: CGFloat = 6
-        let bottomInset: CGFloat = 18  // leave room for x-axis labels
+        let bottomInset: CGFloat = 21  // leave room for x-axis labels
 
         let width = size.width - leftInset - rightInset
         let height = size.height - topInset - bottomInset
@@ -66,6 +71,15 @@ struct FanCurveChart: View {
                 p.addLine(to: point(temp: tempRange.upperBound, rpmPercent: last.rpmPercent, in: size))
             }
         }
+    }
+
+    private func area(under line: Path, in size: CGSize) -> Path {
+        guard !line.isEmpty else { return line }
+        var area = line
+        area.addLine(to: point(temp: tempRange.upperBound, rpmPercent: 0, in: size))
+        area.addLine(to: point(temp: tempRange.lowerBound, rpmPercent: 0, in: size))
+        area.closeSubpath()
+        return area
     }
 
     private var dotTint: Color { Brand.tierColor(for: currentTemp) }
@@ -133,7 +147,7 @@ struct FanCurveChart: View {
                 p.move(to: a); p.addLine(to: b)
             }
         }
-        .stroke(.white.opacity(0.08), lineWidth: 1)
+        .stroke(Brand.hairline, lineWidth: 1)
     }
 
     @ViewBuilder
@@ -141,7 +155,7 @@ struct FanCurveChart: View {
         ForEach(xGridStops, id: \.self) { temp in
             let pos = point(temp: temp, rpmPercent: 0, in: size)
             Text("\(Int(temp))°")
-                .font(.system(size: 9, design: .rounded))
+                .font(Brand.labelFont)
                 .foregroundStyle(.secondary)
                 .position(x: pos.x, y: size.height - 7)
         }

@@ -11,16 +11,21 @@ struct FanReadout: View {
         HStack(spacing: 8) {
             Image(systemName: "fan")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(isManual ? Brand.warm : Brand.primary)
+                .foregroundStyle(isManual ? Brand.warmText : Brand.coolText)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Fan \(fanIndex)")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .font(Brand.labelFont)
                     .foregroundStyle(.secondary)
-                Text(rpm.map(String.init) ?? "-")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: Double(rpm ?? 0)))
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(rpm.map(String.init) ?? "-")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(rpm ?? 0)))
+                    Text("rpm")
+                        .font(Brand.labelFont)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer(minLength: 0)

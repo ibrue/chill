@@ -20,14 +20,14 @@ struct PowerBar: View {
         HStack(spacing: 4) {
             Image(systemName: "bolt.fill")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Brand.warm)
-            Text("SMC est.").font(.caption).foregroundStyle(.secondary)
+                .foregroundStyle(Brand.warmText)
+            Text("SMC est.").font(Brand.labelFont).foregroundStyle(.secondary)
             Text(wattText)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .font(Brand.chipFont)
                 .monospacedDigit()
                 .contentTransition(.numericText(value: Double(sensorManager.systemWatts ?? 0)))
             Text("W")
-                .font(.system(size: 10, weight: .medium))
+                .font(Brand.labelFont)
                 .foregroundStyle(.secondary)
         }
     }
@@ -39,17 +39,17 @@ struct PowerBar: View {
     @ViewBuilder
     private var batteryChip: some View {
         if powerMonitor.source == .unknown {
-            Text("—").font(.caption).foregroundStyle(.secondary)
+            Text("—").font(Brand.labelFont).foregroundStyle(.secondary)
         } else if powerMonitor.isOnAC {
             HStack(spacing: 4) {
                 Image(systemName: "powerplug.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Brand.calm)
+                    .foregroundStyle(Brand.calmText)
                 Text("AC")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(Brand.chipFont)
                 if powerMonitor.isCharging {
                     Text("· \(powerMonitor.batteryPercent)% charging")
-                        .font(.system(size: 10))
+                        .font(Brand.labelFont)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -59,7 +59,7 @@ struct PowerBar: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(batteryColor)
                 Text("\(powerMonitor.batteryPercent)%")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .font(Brand.chipFont)
                     .monospacedDigit()
             }
         }
@@ -75,9 +75,9 @@ struct PowerBar: View {
 
     private var batteryColor: Color {
         let p = powerMonitor.batteryPercent
-        if p > 30 { return Brand.calm }
-        if p > 15 { return Brand.warm }
-        return Brand.hot
+        if p > 30 { return Brand.calmText }
+        if p > 15 { return Brand.warmText }
+        return Brand.hotText
     }
 }
 

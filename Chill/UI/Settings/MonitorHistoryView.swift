@@ -19,9 +19,9 @@ struct MonitorHistoryView: View {
             VStack(alignment: .leading, spacing: 14) {
                 if history.stale(at: now) {
                     Label("No fresh temperatures or fan speeds for at least 10 seconds.", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Brand.warm)
+                        .foregroundStyle(Brand.warmText)
                 }
-                GlassCard(cornerRadius: 16, padding: 14) {
+                GlassCard {
                     VStack(alignment: .leading, spacing: 12) {
                         Picker("Sensor", selection: $metric) {
                             ForEach(Metric.allCases, id: \.self) { item in
@@ -29,13 +29,13 @@ struct MonitorHistoryView: View {
                             }
                         }.pickerStyle(.segmented).labelsHidden()
                         if metric == .power {
-                            Text("Estimated system power in watts").font(.caption).foregroundStyle(.secondary)
+                            Text("Estimated system power in watts").font(Brand.labelFont).foregroundStyle(.secondary)
                         }
                         graph(samples, from: cutoff, to: now)
                             .frame(height: 156)
                     }
                 }
-                GlassCard(cornerRadius: 16, padding: 14) {
+                GlassCard {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("Session peaks").font(.headline)
@@ -57,7 +57,7 @@ struct MonitorHistoryView: View {
                     Button("Export CSV…") { export(history, since: cutoff) }.disabled(samples.isEmpty)
                     Button("Copy diagnostics") { copyReport(history, now: now) }
                 }
-                if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
+                if !message.isEmpty { Text(message).font(Brand.labelFont).foregroundStyle(.secondary) }
             }
         }
     }

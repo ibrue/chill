@@ -34,13 +34,13 @@ struct PowerFlowView: View {
 
     private func node(_ label: String, _ icon: String, _ watts: Double) -> some View {
         VStack(spacing: 1) {
-            Label(label, systemImage: icon).font(.system(size: 10)).foregroundStyle(.secondary)
+            Label(label, systemImage: icon).font(Brand.labelFont).foregroundStyle(.secondary)
             Text(String(format: "%.1f W", watts))
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
                 .monospacedDigit()
         }
         .frame(width: 82, height: 40)
-        .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 9))
+        .cardSurface(cornerRadius: 10)
     }
 
     private func bands(fraction: Double?, merge: Bool = false) -> some View {
@@ -84,7 +84,7 @@ struct LivePowerFlowView: View {
             if let flow {
                 PowerFlowView(flow: flow)
             } else {
-                Text("Power split unavailable").font(.caption).foregroundStyle(.secondary)
+                Text("Power split unavailable").font(Brand.labelFont).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 86)
@@ -101,14 +101,14 @@ struct PowerControls: View {
     @State private var pending: EnergySettings.Choice?
 
     var body: some View {
-        GlassCard(cornerRadius: 14, padding: 12) {
+        GlassCard {
             VStack(spacing: 8) {
                 PowerBar()
                 Divider().opacity(0.3)
                 if let pending {
                     HStack {
                         Text("\(pending.source.title) · \(pending.mode.systemName)\nSaved in macOS. Requires admin.")
-                            .font(.caption)
+                            .font(Brand.labelFont)
                         Spacer()
                         Button("Cancel") { self.pending = nil }
                         Button("Apply") {
@@ -120,7 +120,7 @@ struct PowerControls: View {
                     .controlSize(.small)
                 } else if energy.settings.modes.isEmpty {
                     Text(energy.busy ? "Reading energy modes…" : "Energy modes unavailable")
-                        .font(.caption).foregroundStyle(.secondary).frame(height: 40)
+                        .font(Brand.labelFont).foregroundStyle(.secondary).frame(height: 40)
                 } else {
                     HStack {
                         ForEach(EnergySettings.Source.allCases, id: \.self) { source in
@@ -131,7 +131,7 @@ struct PowerControls: View {
                     }
                     .disabled(energy.busy)
                     if let message = energy.message {
-                        Text(message).font(.caption).foregroundStyle(.secondary)
+                        Text(message).font(Brand.labelFont).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -141,7 +141,7 @@ struct PowerControls: View {
 
     private func modeMenu(_ source: EnergySettings.Source, _ current: EnergySettings.Mode) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(source.title).font(.caption).foregroundStyle(.secondary)
+            Text(source.title).font(Brand.labelFont).foregroundStyle(.secondary)
             Menu {
                 ForEach(energy.settings.options(for: source), id: \.self) { mode in
                     Button("\(mode.title) · \(mode.systemName)") {

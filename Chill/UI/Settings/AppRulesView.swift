@@ -34,15 +34,15 @@ struct NewAppRuleView: View {
 
     var body: some View {
         ZStack {
-            ruleBackground
+            SettingsBackground()
 
             VStack(alignment: .leading, spacing: 16) {
                 header
 
-                GlassCard(cornerRadius: 16, padding: 14) {
+                GlassCard {
                     VStack(alignment: .leading, spacing: 14) {
                         Label("Application", systemImage: "app.badge")
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .font(Brand.cardTitleFont)
 
                         if hasApp {
                             selectedAppRow
@@ -54,10 +54,10 @@ struct NewAppRuleView: View {
                     }
                 }
 
-                GlassCard(cornerRadius: 16, padding: 14) {
+                GlassCard {
                     VStack(alignment: .leading, spacing: 14) {
                         Label("Rule", systemImage: "switch.2")
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .font(Brand.cardTitleFont)
 
                         Picker("Apply profile", selection: $selectedProfileID) {
                             ForEach(profiles) { profile in
@@ -71,8 +71,8 @@ struct NewAppRuleView: View {
 
                         if let duplicateMessage {
                             Text(duplicateMessage)
-                                .font(.caption)
-                                .foregroundStyle(Brand.hot)
+                                .font(Brand.labelFont)
+                                .foregroundStyle(Brand.hotText)
                         }
                     }
                 }
@@ -90,23 +90,8 @@ struct NewAppRuleView: View {
             }
             .padding(18)
         }
+        .fontDesign(.rounded)
         .frame(minWidth: 500, minHeight: 430)
-    }
-
-    private var ruleBackground: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Brand.primary.opacity(0.16), Brand.secondary.opacity(0.08), .black.opacity(0.02)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            if #available(macOS 15, *) {
-                Color.clear.background(.ultraThinMaterial)
-            } else {
-                VisualEffectView(material: .hudWindow)
-            }
-        }
-        .ignoresSafeArea()
     }
 
     private var header: some View {
@@ -130,7 +115,7 @@ struct NewAppRuleView: View {
                 Text(appName)
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
                 Text(bundleID)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .font(Brand.labelFont)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }

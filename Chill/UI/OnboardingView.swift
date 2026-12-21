@@ -22,6 +22,7 @@ struct OnboardingView: View {
 
             footer
         }
+        .fontDesign(.rounded)
         .frame(width: 560, height: 500)
         .background(backgroundLayer)
     }
@@ -39,7 +40,7 @@ struct OnboardingView: View {
     }
 
     private var welcomeStep: some View {
-        stepScaffold(symbol: "snowflake", title: "Welcome to Chill", subtitle: Brand.tagline) {
+        stepScaffold(symbol: nil, title: "Welcome to Chill", subtitle: Brand.tagline) {
             Text("Chill keeps your Apple Silicon Mac cooler by taking smart control of its fans.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -73,33 +74,33 @@ struct OnboardingView: View {
         } label: {
             HStack(spacing: 13) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Brand.primary.opacity(isSelected ? 0.28 : 0.16))
                         .frame(width: 36, height: 36)
                     Image(systemName: profile.sfSymbol)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Brand.primary)
+                        .foregroundStyle(Brand.coolText)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(profile.name).fontWeight(.semibold)
                     Text(Self.descriptions[profile.name] ?? "")
-                        .font(.caption)
+                        .font(Brand.labelFont)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Brand.primary)
+                        .foregroundStyle(Brand.coolText)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(.white.opacity(isSelected ? 0.10 : 0.05))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isSelected ? Brand.selectionFill : Brand.cardFill)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(Brand.primary.opacity(isSelected ? 0.6 : 0), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(isSelected ? Brand.primary.opacity(0.6) : Brand.hairline, lineWidth: 1)
                     )
             )
             .contentShape(Rectangle())
@@ -116,7 +117,7 @@ struct OnboardingView: View {
                 if sensorManager.isFanless {
                     Label("This Mac is fanless, so Chill will simply monitor temperatures.", systemImage: "wind")
                         .font(.callout)
-                        .foregroundStyle(Brand.secondary)
+                        .foregroundStyle(Brand.coolText)
                         .multilineTextAlignment(.center)
                 }
             }
@@ -127,7 +128,7 @@ struct OnboardingView: View {
 
     @ViewBuilder
     private func stepScaffold<Detail: View>(
-        symbol: String,
+        symbol: String?,
         title: String,
         subtitle: String,
         @ViewBuilder detail: () -> Detail
@@ -141,9 +142,13 @@ struct OnboardingView: View {
                         endPoint: .bottomTrailing))
                     .frame(width: 78, height: 78)
                     .shadow(color: Brand.primary.opacity(0.4), radius: 12, y: 4)
-                Image(systemName: symbol)
-                    .font(.system(size: 33, weight: .semibold))
-                    .foregroundStyle(.white)
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 33, weight: .semibold))
+                        .foregroundStyle(Brand.onPrimary)
+                } else {
+                    ChillArtwork(size: 72)
+                }
             }
             VStack(spacing: 5) {
                 Text(title).font(Brand.titleFont)
@@ -185,6 +190,7 @@ struct OnboardingView: View {
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
                 .tint(Brand.primary)
+                .foregroundStyle(Brand.onPrimary)
                 .controlSize(.large)
             }
         }

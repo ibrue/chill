@@ -35,30 +35,14 @@ struct SettingsView: View {
 
     var body: some View {
         ZStack {
-            settingsBackground
+            SettingsBackground()
             HStack(spacing: 0) {
                 sidebar
-                Divider().opacity(0.25)
                 detail
             }
         }
+        .fontDesign(.rounded)
         .frame(minWidth: 820, minHeight: 560)
-    }
-
-    private var settingsBackground: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Brand.primary.opacity(0.18), Brand.secondary.opacity(0.08), .black.opacity(0.02)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            if #available(macOS 15, *) {
-                Color.clear.background(.ultraThinMaterial)
-            } else {
-                VisualEffectView(material: .hudWindow)
-            }
-        }
-        .ignoresSafeArea()
     }
 
     private var sidebar: some View {
@@ -80,15 +64,15 @@ struct SettingsView: View {
 
             Spacer()
 
-            GlassCard(cornerRadius: 14, padding: 12) {
+            GlassCard {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(fanController.isHelperConnected ? "Helper online" : "Helper offline", systemImage: fanController.isHelperConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(fanController.isHelperConnected ? Brand.calm : Brand.warm)
+                        .foregroundStyle(fanController.isHelperConnected ? Brand.calmText : Brand.warmText)
                     Text(profileEngine.activeProfile.name)
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
                     Text(profileEngine.ruleDescription)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .font(Brand.labelFont)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -96,7 +80,10 @@ struct SettingsView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 14)
         }
-        .frame(width: 210)
+        .frame(width: 196)
+        .frame(maxHeight: .infinity)
+        .background { GlassSurface(cornerRadius: 16) }
+        .padding(8)
     }
 
     @ViewBuilder
@@ -158,16 +145,16 @@ private struct SettingsTabButton: View {
                     .font(.system(size: 13, weight: .semibold))
                     .frame(width: 18)
                 Text(tab.rawValue)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .font(Brand.cardTitleFont)
                 Spacer()
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? Brand.primary.opacity(0.22) : .clear)
+                    .fill(isSelected ? Brand.selectionFill : .clear)
             )
-            .foregroundStyle(isSelected ? Brand.primary : .primary)
+            .foregroundStyle(isSelected ? Brand.coolText : .primary)
         }
         .buttonStyle(.plain)
     }
@@ -182,19 +169,19 @@ private struct OverviewSettingsPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
-                StatusMetricCard(title: "CPU", value: temp(sensorManager.displayedCPU), icon: "cpu", tint: Brand.tierColor(for: sensorManager.displayedCPU))
-                StatusMetricCard(title: "GPU", value: temp(sensorManager.displayedGPU), icon: "memorychip", tint: Brand.tierColor(for: sensorManager.displayedGPU))
-                StatusMetricCard(title: "Keyboard", value: temp(sensorManager.displayedKeyboard), icon: "keyboard", tint: Brand.tierColor(for: sensorManager.displayedKeyboard))
-                StatusMetricCard(title: "Battery", value: temp(sensorManager.displayedBattery), icon: "battery.75", tint: Brand.tierColor(for: sensorManager.displayedBattery))
-                StatusMetricCard(title: "Fan 0", value: sensorManager.monitor.fan0.map { "\($0) RPM" } ?? "-", icon: "fan", tint: fanController.isManualMode ? Brand.warm : Brand.primary)
-                StatusMetricCard(title: "Est. power", value: watts(sensorManager.systemWatts), icon: "bolt.fill", tint: Brand.warm)
+                StatusMetricCard(title: "CPU", value: temp(sensorManager.displayedCPU), icon: "cpu", tint: Brand.tierTextColor(for: sensorManager.displayedCPU))
+                StatusMetricCard(title: "GPU", value: temp(sensorManager.displayedGPU), icon: "memorychip", tint: Brand.tierTextColor(for: sensorManager.displayedGPU))
+                StatusMetricCard(title: "Keyboard", value: temp(sensorManager.displayedKeyboard), icon: "keyboard", tint: Brand.tierTextColor(for: sensorManager.displayedKeyboard))
+                StatusMetricCard(title: "Battery", value: temp(sensorManager.displayedBattery), icon: "battery.75", tint: Brand.tierTextColor(for: sensorManager.displayedBattery))
+                StatusMetricCard(title: "Fan 0", value: sensorManager.monitor.fan0.map { "\($0) RPM" } ?? "-", icon: "fan", tint: fanController.isManualMode ? Brand.warmText : Brand.coolText)
+                StatusMetricCard(title: "Est. power", value: watts(sensorManager.systemWatts), icon: "bolt.fill", tint: Brand.warmText)
             }
 
-            GlassCard(cornerRadius: 16, padding: 14) {
+            GlassCard {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Label("Active Profile", systemImage: profileEngine.activeProfile.sfSymbol)
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .font(Brand.cardTitleFont)
                         Spacer()
                         Text(profileEngine.ruleDescription)
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -206,21 +193,18 @@ private struct OverviewSettingsPage: View {
                         FanCurveChart(curve: profileEngine.activeProfile.curve, currentTemp: sensorManager.displayedCPU)
                     }
 
-                    HStack(spacing: 8) {
-                        ForEach(sensorManager.isFanless ? [FanProfile.auto] : FanProfile.quickProfiles) { profile in
-                            ProfilePill(
-                                profile: profile,
-                                isSelected: profileEngine.activeProfile.id == profile.id,
-                                action: { profileEngine.switchProfile(profile) }
-                            )
-                        }
+                    if sensorManager.isFanless {
+                        ProfilePill(profile: .auto, isSelected: profileEngine.activeProfile == .auto,
+                                    action: { profileEngine.switchProfile(.auto) })
+                    } else {
+                        ProfilePillRow(profileEngine: profileEngine)
                     }
                 }
             }
 
             HStack(spacing: 12) {
-                StatusMetricCard(title: "Helper", value: fanController.isHelperConnected ? "Online" : "Offline", icon: fanController.isHelperConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", tint: fanController.isHelperConnected ? Brand.calm : Brand.hot)
-                StatusMetricCard(title: "Power Source", value: powerMonitor.isOnAC ? "AC" : "\(powerMonitor.batteryPercent)%", icon: powerMonitor.isOnAC ? "powerplug.fill" : "battery.75", tint: powerMonitor.isOnAC ? Brand.primary : Brand.calm)
+                StatusMetricCard(title: "Helper", value: fanController.isHelperConnected ? "Online" : "Offline", icon: fanController.isHelperConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", tint: fanController.isHelperConnected ? Brand.calmText : Brand.hotText)
+                StatusMetricCard(title: "Power Source", value: powerMonitor.isOnAC ? "AC" : "\(powerMonitor.batteryPercent)%", icon: powerMonitor.isOnAC ? "powerplug.fill" : "battery.75", tint: powerMonitor.isOnAC ? Brand.coolText : Brand.calmText)
             }
         }
     }
@@ -246,7 +230,7 @@ private struct GeneralSettingsPage: View {
         let store = settingsStore
 
         VStack(alignment: .leading, spacing: 14) {
-            GlassCard(cornerRadius: 16, padding: 14) {
+            GlassCard {
                 VStack(alignment: .leading, spacing: 14) {
                     SettingsSectionTitle(icon: "power", title: "Startup", detail: launchStatusText)
 
@@ -258,13 +242,13 @@ private struct GeneralSettingsPage: View {
 
                     if let launchError {
                         Text(launchError)
-                            .font(.caption)
-                            .foregroundStyle(Brand.hot)
+                            .font(Brand.labelFont)
+                            .foregroundStyle(Brand.hotText)
                     }
                 }
             }
 
-            GlassCard(cornerRadius: 16, padding: 14) {
+            GlassCard {
                 VStack(alignment: .leading, spacing: 14) {
                     SettingsSectionTitle(icon: "menubar.rectangle", title: "Menu Bar", detail: "Choose what Chill shows next to the tray icon.")
 
@@ -278,7 +262,7 @@ private struct GeneralSettingsPage: View {
             }
 
             if updates.isUpdaterEnabled {
-                GlassCard(cornerRadius: 16, padding: 14) {
+                GlassCard {
                     VStack(alignment: .leading, spacing: 12) {
                         SettingsSectionTitle(icon: "arrow.down.circle", title: "Updates",
                                              detail: "Installing a helper update requires administrator approval.")
@@ -504,7 +488,7 @@ private struct DiagnosticsSettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            GlassCard(cornerRadius: 16, padding: 14) {
+            GlassCard {
                 VStack(alignment: .leading, spacing: 12) {
                     SettingsSectionTitle(icon: "info.circle.fill", title: "About Chill", detail: Brand.tagline)
                     InfoRow(label: "Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")
@@ -515,7 +499,7 @@ private struct DiagnosticsSettingsPage: View {
                 }
             }
 
-            GlassCard(cornerRadius: 16, padding: 14) {
+            GlassCard {
                 VStack(alignment: .leading, spacing: 12) {
                     SettingsSectionTitle(icon: "wrench.and.screwdriver.fill", title: "Recovery", detail: fanController.isHelperConnected ? "Helper is connected." : "Helper is not connected.")
 
@@ -540,7 +524,7 @@ private struct DiagnosticsSettingsPage: View {
                     }
 
                     Text(fanController.controlStatus)
-                        .font(.caption)
+                        .font(Brand.labelFont)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -569,21 +553,20 @@ private struct ProfileCard: View {
     var destructiveAction: (() -> Void)?
 
     var body: some View {
-        GlassCard(cornerRadius: 16, padding: 14) {
+        GlassCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label(profile.name, systemImage: profile.sfSymbol)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .font(Brand.cardTitleFont)
                     Spacer()
                     Text(isActive ? "Active" : badge)
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(Brand.labelFont)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill((isActive ? Brand.primary : .white).opacity(0.18)))
+                        .background(isActive ? Brand.selectionFill : Brand.raisedFill, in: Capsule())
                 }
 
-                FanCurveChart(curve: profile.curve, currentTemp: 0)
-                    .frame(height: 92)
+                FanCurveChart(curve: profile.curve, currentTemp: 0, height: 92)
 
                 HStack(spacing: 8) {
                     Button(primaryActionTitle, action: primaryAction)
@@ -607,7 +590,7 @@ private struct AppRuleRow: View {
     let onDelete: () -> Void
 
     var body: some View {
-        GlassCard(cornerRadius: 14, padding: 12) {
+        GlassCard {
             HStack(spacing: 12) {
                 Image(nsImage: appIcon)
                     .resizable()
@@ -618,7 +601,7 @@ private struct AppRuleRow: View {
                     Text(rule.appName)
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                     Text(rule.bundleID)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .font(Brand.labelFont)
                         .foregroundStyle(.secondary)
                 }
 
@@ -627,11 +610,11 @@ private struct AppRuleRow: View {
                 if let profile {
                     Label(profile.name, systemImage: profile.sfSymbol)
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Brand.primary)
+                        .foregroundStyle(Brand.coolText)
                 } else {
                     Text("Missing profile")
-                        .font(.caption)
-                        .foregroundStyle(Brand.hot)
+                        .font(Brand.labelFont)
+                        .foregroundStyle(Brand.hotText)
                 }
 
                 Toggle("", isOn: Binding(get: { rule.enabled }, set: onToggle))
@@ -668,7 +651,7 @@ private struct StatusMetricCard: View {
     let tint: Color
 
     var body: some View {
-        GlassCard(cornerRadius: 15, padding: 12) {
+        GlassCard {
             HStack(spacing: 10) {
                 Image(systemName: icon)
                     .font(.system(size: 16, weight: .semibold))
@@ -677,10 +660,11 @@ private struct StatusMetricCard: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .font(Brand.labelFont)
                         .foregroundStyle(.secondary)
                     Text(value)
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .foregroundStyle(tint)
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -700,12 +684,12 @@ private struct SettingsSectionTitle: View {
         HStack(spacing: 10) {
             Image(systemName: icon)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Brand.primary)
+                .foregroundStyle(Brand.coolText)
                 .frame(width: 22)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .font(Brand.cardTitleFont)
                 Text(detail)
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)
@@ -720,13 +704,13 @@ private struct EmptyStateCard: View {
     let detail: String
 
     var body: some View {
-        GlassCard(cornerRadius: 16, padding: 18) {
+        GlassCard(padding: 18) {
             VStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(Brand.primary)
+                    .foregroundStyle(Brand.coolText)
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .font(Brand.cardTitleFont)
                 Text(detail)
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.secondary)

@@ -50,6 +50,9 @@ struct AdaptiveTests {
     static func main() {
         testPreferences()
         testDetector()
+        testMacBaseline()
+        testCachedTelemetry()
+        testComponents()
         testProfiles()
         testFreshness()
         testEnergy()
@@ -100,8 +103,8 @@ struct AdaptiveTests {
         var work = idle
         work.build()
         precondition(work.detector.state == .sustained && work.suggestions == 1)
-        precondition(!work.detector.state.message(lowPower: true).contains("Performance"))
-        precondition(work.detector.state.message(lowPower: false).contains("Performance"))
+        precondition(!work.detector.message(lowPower: true).contains("Performance"))
+        precondition(work.detector.message(lowPower: false).contains("Performance"))
         for _ in 0..<200 { work.sample(39, 69) }
         for _ in 0..<5 {
             work.idle(16)
@@ -134,6 +137,134 @@ struct AdaptiveTests {
             precondition(lost.detector.state == .learning)
         }
         print("Replay: 0 suggestions for idle, bursts, brightness, temperature alone or flat heat. 1 for a build with a long export and brief pauses.")
+    }
+
+    static func testMacBaseline() {
+        let suite = "chill.tests.\(UUID())"
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        var detector = AdaptiveDetector(defaults: preferences)
+        var time = Date(timeIntervalSince1970: 1_700_000_000)
+        func poll(_ mW: Int, cpu: Float = 58, source: AdaptiveDetector.Source = .charging,
+                  charge: Int = 30700, gap: Double = 2) {
+            let telemetry = ["SystemPowerIn": mW + charge, "BatteryPower": charge, "SystemLoad": mW]
+            let flow = PowerFlow(telemetry: telemetry, external: source != .battery)!
+            let raw: [String: Float] = [SMCKey.fanCount: 2, SMCKey.fanActual0: 0, SMCKey.fanActual1: 0,
+                                       SMCKey.cpuComplex: cpu, SMCKey.systemWatts: 26.9]
+            time.addTimeInterval(gap)
+            detector.record(MonitorSnapshot(raw), source: source, at: time, flow: flow)
+        }
+        poll(18900)
+        precondition(detector.averageWatts == 18.9 && detector.baselineWatts == 10)
+        precondition(detector.comparison?.contains("estimated") == true)
+        for _ in 0..<100 { poll(18900) }
+        precondition(detector.state == .elevated && !detector.hasLearnedBaseline)
+        precondition(!detector.message(lowPower: false).contains("Performance"))
+
+        // Charging power can move sharply even while the Mac idles.
+        for i in 0..<45 { poll(7000, cpu: 41, charge: i.isMultiple(of: 2) ? 5000 : 42000) }
+        precondition(detector.hasLearnedBaseline && detector.baselineWatts == 7)
+        precondition(detector.state == .steady && detector.averageWatts == 7)
+        for i in 1...22 { poll(31000, cpu: 41 + Float(i)) }
+        precondition(detector.state == .sustained && detector.baselineWatts == 7)
+        precondition(!detector.message(lowPower: true).contains("Performance"))
+        detector = AdaptiveDetector(defaults: preferences)
+        poll(25000)
+        precondition(detector.hasLearnedBaseline && detector.baselineWatts == 7 && detector.state == .learning)
+        for _ in 0..<45 { poll(25000) }
+        precondition(detector.state == .elevated && detector.baselineWatts == 7)
+        poll(5000, source: .battery)
+        precondition(!detector.hasLearnedBaseline && detector.baselineWatts == 10)
+        for _ in 0..<32 { poll(5000, source: .battery) }
+        precondition(detector.baselineWatts == 5)
+        poll(9000, source: .ac, charge: 0)
+        precondition(detector.baselineWatts == 10 && !detector.hasLearnedBaseline)
+        for _ in 0..<32 { poll(9000, source: .ac, charge: 0) }
+        precondition(detector.baselineWatts == 9)
+        poll(12000)
+        precondition(detector.baselineWatts == 7 && detector.state == .learning)
+        poll(12000, gap: 7)
+        precondition(detector.baselineWatts == 7 && detector.state == .learning)
+        let fallback = MonitorSnapshot([SMCKey.cpuComplex: 52, SMCKey.fanActual0: 0, SMCKey.fanActual1: 0,
+                                        SMCKey.systemWatts: 22])
+        detector.record(fallback, source: .charging, at: time.addingTimeInterval(1))
+        precondition(detector.meter == .smc && detector.baselineWatts == nil)
+        poll(12000)
+        precondition(detector.baselineWatts == 7)
+        poll(12000, gap: 31 * 86400)
+        precondition(!detector.hasLearnedBaseline && detector.baselineWatts == 10)
+        for _ in 0..<60 { poll(12000, cpu: 80) }
+        precondition(!detector.hasLearnedBaseline)
+        detector.record(MonitorSnapshot(), source: .battery, at: time,
+                        flow: PowerFlow(telemetry: ["SystemLoad": 30000], external: false))
+        precondition(detector.state == .unavailable && detector.comparison == nil)
+        print("Mac power replay passed for startup under load, charging, quiet learning, relaunch, source changes and expiry")
+    }
+
+    static func testCachedTelemetry() {
+        let manager = SensorManager()
+        var time = Date(timeIntervalSince1970: 1_700_000_000)
+        func poll(_ counter: UInt64, _ load: Int, cpu: Float = 42) {
+            let raw: [String: Float] = [SMCKey.cpuComplex: cpu, SMCKey.fanActual0: 0]
+            let flow = PowerFlow(telemetry: ["SystemLoad": load, "SystemLoadAccumulatorCount": counter],
+                                 external: false)!
+            time.addTimeInterval(2)
+            manager.recordMonitoring(raw, source: .battery, at: time, flow: flow)
+            precondition(manager.powerFlow?.system == Double(load) / 1000)
+        }
+        for _ in 0..<50 { poll(1, 6000) }
+        precondition(!manager.adaptive.hasLearnedBaseline)
+        for _ in 0..<30 { poll(2, 6000) }
+        precondition(!manager.adaptive.hasLearnedBaseline)
+        poll(3, 6000)
+        precondition(manager.adaptive.baselineWatts == 6)
+        for i in 0..<30 { poll(4, 32000, cpu: 42 + Float(i)) }
+        precondition(manager.adaptive.state == .steady)
+        poll(5, 32000, cpu: 72)
+        precondition(manager.adaptive.state == .sustained)
+        manager.didWake()
+        precondition(manager.powerFlow == nil && manager.adaptive.state == .unavailable)
+        let flow = PowerFlow(telemetry: ["SystemLoad": 25000], external: false)
+        manager.recordMonitoring([SMCKey.cpuComplex: 62, SMCKey.fanActual0: 0],
+                                 source: .charging, at: time, flow: flow)
+        precondition(manager.adaptive.state == .unavailable)
+    }
+
+    static func testComponents() {
+        precondition(ComponentEnergy.joules(1000, unit: "mJ") == 1)
+        precondition(ComponentEnergy.joules(1000000, unit: "uJ") == 1)
+        precondition(ComponentEnergy.joules(1000000000, unit: "nJ") == 1)
+        precondition(ComponentEnergy.joules(-1, unit: "mJ") == nil)
+        precondition(ComponentEnergy.joules(20, unit: "watts") == nil)
+        let before = ComponentEnergy(uptime: 100, cpu: 70, gpu: 10)
+        let now = ComponentEnergy(uptime: 102, cpu: 80, gpu: 12)
+        precondition(now.estimate(since: before, system: 19) == .init(cpu: 5, gpu: 1, other: 13))
+        precondition(now.estimate(since: before, system: 5) == nil)
+        precondition(now.estimate(since: before, system: .nan) == nil)
+        precondition(now.estimate(since: now, system: 30) == nil)
+        let flat = ComponentEnergy(uptime: 102, cpu: 70, gpu: 12)
+        precondition(flat.estimate(since: before, system: 20) == .init(cpu: nil, gpu: 1, other: 19))
+        let reset = ComponentEnergy(uptime: 102, cpu: 1, gpu: nil)
+        precondition(reset.estimate(since: before, system: 20) == nil)
+        let stale = ComponentEnergy(uptime: 106, cpu: 90, gpu: 12)
+        precondition(stale.estimate(since: before, system: 20) == nil)
+
+        var history = ComponentHistory()
+        let date = Date()
+        let flow = PowerFlow(telemetry: ["SystemLoad": 19000], external: false, updatedAt: date)!
+        precondition(history.record(flow, at: date) { before } == flow)
+        let matched = history.record(flow, at: date.addingTimeInterval(2)) { now }
+        precondition(matched?.components?.other == 13)
+        let reused = history.record(flow, at: date.addingTimeInterval(30)) { fatalError("Repeated sample") }
+        precondition(reused == matched)
+        let old = history.record(flow, at: date.addingTimeInterval(91)) { fatalError("Expired sample") }
+        precondition(old == nil)
+        let missed = history.record(flow, at: date.addingTimeInterval(30)) { fatalError("Stale split") }
+        precondition(missed == flow)
+        let ac = PowerFlow(telemetry: ["SystemPowerIn": 22000, "BatteryPower": 3000, "SystemLoad": 19000],
+                           external: true, updatedAt: date)!
+        precondition(history.record(flow, at: date) { before } == flow)
+        precondition(history.record(ac, at: date.addingTimeInterval(2)) { now } == ac)
     }
 
     static func testProfiles() {
@@ -198,7 +329,7 @@ struct AdaptiveTests {
         manager.recordMonitoring([SMCKey.cpuComplex: 42], source: .battery, at: start.addingTimeInterval(2))
         precondition(manager.systemWatts == nil && manager.monitor.fan0 == nil)
         manager.invalidateMonitoring(at: start.addingTimeInterval(8))
-        precondition(manager.monitor.cpu == nil && manager.adaptiveState == .unavailable)
+        precondition(manager.monitor.cpu == nil && manager.adaptive.state == .unavailable)
         manager.recordMonitoring([SMCKey.systemWatts: 20], source: .battery, at: start.addingTimeInterval(12))
         precondition(manager.history.stale(at: start.addingTimeInterval(12)))
         precondition(manager.history.peaks[.power] == 23)

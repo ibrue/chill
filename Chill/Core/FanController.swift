@@ -18,10 +18,14 @@ final class FanController: NSObject {
     private var autoRequested = false
     private var autoAcknowledged = false
 
+    var hasAutoAcknowledgement: Bool {
+        isHelperConnected && autoRequested && autoAcknowledged && !isManualMode
+    }
+
     var controlStatus: String {
         guard isHelperConnected else { return "Helper offline · control unconfirmed" }
         if autoRequested {
-            return autoAcknowledged && !isManualMode
+            return hasAutoAcknowledgement
                 ? "macOS Auto · helper acknowledged" : "Auto unconfirmed · check Diagnostics"
         }
         return isManualMode ? "Manual control" : "Manual control unconfirmed"

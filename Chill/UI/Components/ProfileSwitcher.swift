@@ -1,56 +1,33 @@
 import SwiftUI
 
 struct ProfileSwitcher: View {
-    @Bindable var profileEngine: ProfileEngine
+    let profileEngine: ProfileEngine
     var additionalProfiles: [FanProfile] = []
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Menu {
-                    ForEach(additionalProfiles) { profile in
-                        Button(profile.name) { profileEngine.switchProfile(profile) }
-                    }
-                } label: {
-                    Text(profileEngine.ruleOverrideProfile == nil ? "More profiles" : profileEngine.ruleDescription)
-                        .lineLimit(1)
-                }
-                .menuStyle(.borderlessButton)
-                .frame(maxWidth: 145, alignment: .leading)
-                .help("Chill 4°, Chill 8° and custom profiles")
-                Spacer()
-                if profileEngine.rulesPaused {
-                    Button("Resume rules") { profileEngine.resumeRules() }
-                        .help("App rules are paused. Resume automatic profile switching.")
-                }
-                if profileEngine.activeProfile.id != FanProfile.auto.id || profileEngine.ruleOverrideProfile != nil {
-                    Button("Return to Stock") { profileEngine.switchProfile(.auto) }
-                        .help("Return fan control to macOS and pause app rules.")
+        Menu {
+            Section("More profiles") {
+                ForEach(additionalProfiles) { profile in
+                    Button(profile.name) { profileEngine.switchProfile(profile) }
                 }
             }
-            .buttonStyle(.link)
-            .font(Brand.chipFont)
-            .foregroundStyle(.secondary)
-
-            ProfilePillRow(profileEngine: profileEngine, compact: true)
+        } label: {
+            Text(profileEngine.activeProfile.name)
+                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .lineLimit(1).truncationMode(.tail)
         }
+        .menuStyle(.borderlessButton)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel("More profiles, current profile \(profileEngine.activeProfile.name)")
+        .help("More profiles · Chill 4°, Chill 8° and custom curves")
     }
 }
 
 struct ProfilePillRow: View {
     let profileEngine: ProfileEngine
     var compact = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        if #available(macOS 26, *), !reduceTransparency {
-            GlassEffectContainer(spacing: 0) { pills }
-        } else {
-            pills
-        }
-    }
-
-    private var pills: some View {
         HStack(spacing: compact ? 6 : 8) {
             ForEach(FanProfile.quickProfiles) { profile in
                 ProfilePill(
@@ -69,47 +46,40 @@ struct ProfilePill: View {
     let isSelected: Bool
     let action: () -> Void
     var compact = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
+        // The default continuous capsule can leave vertical stroke fragments
+        // at this height. Use the same circular path for all three layers.
+        let shape = Capsule(style: .circular)
         Button(action: action) {
             HStack(spacing: compact ? 4 : 6) {
-                Image(systemName: profile.sfSymbol)
+                if !compact { Image(systemName: profile.sfSymbol).accessibilityHidden(true) }
                 Text(profile.name)
             }
-            .font(Brand.chipFont)
-            .lineLimit(1)
-            .padding(.horizontal, compact ? 7 : 12)
-            .frame(height: 30)
+            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .fixedSize()
+            .padding(.horizontal, compact ? 10 : 12)
+            .frame(maxWidth: compact ? .infinity : nil, minHeight: 32)
             .foregroundStyle(isSelected ? Brand.onPrimary : Color.primary)
-            .background { pillBackground }
-            .overlay(Capsule().strokeBorder(isSelected ? .white.opacity(0.55) : Brand.hairline, lineWidth: 1))
-            .contentShape(Capsule())
+            .background {
+                if isSelected {
+                    shape.fill(LinearGradient(colors: [Brand.primary, Brand.secondary],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                } else {
+                    shape.fill(Brand.raisedFill)
+                }
+            }
+            .overlay(shape.strokeBorder(isSelected ? .white.opacity(0.55) : Brand.hairline, lineWidth: 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(profile.name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .animation(.easeInOut(duration: 0.2), value: isSelected)
-    }
-
-    @ViewBuilder
-    private var pillBackground: some View {
-        let gradient = LinearGradient(colors: [Brand.primary, Brand.secondary],
-                                      startPoint: .topLeading, endPoint: .bottomTrailing)
-        let fill = isSelected ? AnyShapeStyle(gradient) : AnyShapeStyle(Brand.raisedFill)
-        let capsule = Capsule().fill(fill)
-        Group {
-            if #available(macOS 26, *), !reduceTransparency {
-                capsule.glassEffect(isSelected ? .regular.tint(Brand.primary).interactive()
-                                               : .regular.interactive(), in: .capsule)
-            } else {
-                capsule
-            }
-        }
-        .shadow(color: isSelected ? Brand.primary.opacity(0.35) : .clear, radius: 7, y: 4)
+        .animation(.easeInOut(duration: 0.15), value: isSelected)
     }
 }
 
 #Preview {
-    ProfileSwitcher(profileEngine: ProfileEngine())
-        .padding()
+    ProfilePillRow(profileEngine: ProfileEngine(), compact: true)
+        .padding(14).frame(width: 388)
 }

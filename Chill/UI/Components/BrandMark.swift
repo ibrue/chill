@@ -19,7 +19,7 @@ struct BrandMark: View {
         HStack(spacing: 8) {
             ChillArtwork(size: 28)
             Text(Brand.name)
-                .font(Brand.titleFont)
+                .font(.system(size: 17, weight: .medium, design: .rounded))
                 .foregroundStyle(.primary)
         }
     }

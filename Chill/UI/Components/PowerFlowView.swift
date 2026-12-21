@@ -1,160 +1,188 @@
 import SwiftUI
 
-/// A source on the left and one or two destinations on the right. A weak
-/// adapter can also be supplemented by the battery, reversing the split.
+/// The first split uses a single battery snapshot. A second, optional split
+/// estimates component draw from energy counters over the last poll interval.
 struct PowerFlowView: View {
     let flow: PowerFlow
+    private var split: ComponentEnergy.Split? { flow.components }
+
+    private var charging: Bool { flow.input > 0 && flow.battery > 0 }
+    private var assisted: Bool { flow.input > 0 && flow.battery < 0 }
+    private var macY: CGFloat { charging ? 103 : 68 }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if flow.input == 0 {
-                node("Battery", "battery.75", flow.system)
-                bands(fraction: nil)
-                node("Mac", "laptopcomputer", flow.system)
-            } else if flow.battery < 0 {
-                VStack(spacing: 6) {
-                    node("Battery", "battery.75", -flow.battery)
-                    node("Charger", "powerplug.fill", flow.input)
+        HStack(spacing: 4) {
+            if assisted {
+                VStack(spacing: 8) {
+                    terminal("Battery", "battery.75", tint: Brand.calmText)
+                    terminal("Charger", "powerplug.fill", tint: Brand.warmText)
                 }
-                bands(fraction: -flow.battery / (flow.input - flow.battery), merge: true)
-                node("Mac", "laptopcomputer", flow.system)
             } else {
-                node("Charger", "powerplug.fill", flow.input)
-                bands(fraction: flow.battery / (flow.system + flow.battery))
-                VStack(spacing: 6) {
-                    node("Battery", "battery.100", flow.battery)
-                    node("Mac", "laptopcomputer", flow.system)
+                let plugged = flow.input > 0
+                terminal(plugged ? "Charger" : "Battery", plugged ? "powerplug.fill" : "battery.75",
+                         tint: plugged ? Brand.warmText : Brand.calmText,
+                         watts: plugged ? flow.input : nil, height: 112)
+            }
+
+            supply
+            if charging {
+                VStack(spacing: 8) {
+                    terminal("Battery", "battery.100", tint: Brand.calmText)
+                    terminal("Mac", "laptopcomputer", tint: Brand.coolText)
                 }
+            } else {
+                terminal("Mac", "laptopcomputer", tint: Brand.coolText, watts: assisted ? flow.system : nil, height: 86)
             }
+
+            if let split { components(split).frame(width: 116) }
         }
-        .frame(height: 86)
-        .accessibilityElement(children: .combine)
-        .help("Estimated power flow in watts. Mac includes the display and all components.")
+        .frame(height: 136)
+        .font(.system(size: 11, design: .rounded))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Power flow")
+        .accessibilityValue(description)
+        .help(description)
     }
 
-    private func node(_ label: String, _ icon: String, _ watts: Double) -> some View {
-        VStack(spacing: 1) {
-            Label(label, systemImage: icon).font(Brand.labelFont).foregroundStyle(.secondary)
-            Text(String(format: "%.1f W", watts))
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                .monospacedDigit()
+    private var description: String {
+        var text = flow.input > 0 ? "Charger \(watts(flow.input)). " : ""
+        text += "Battery \(flow.battery < 0 ? "supplying" : "receiving") \(watts(abs(flow.battery))). Mac \(watts(flow.system))."
+        if let split {
+            text += " Estimated over the last interval."
+            if let cpu = split.cpu { text += " CPU \(watts(cpu))." }
+            if let gpu = split.gpu { text += " GPU \(watts(gpu))." }
+            text += " Other \(watts(split.other)) includes the display and all remaining loads."
         }
-        .frame(width: 82, height: 40)
-        .cardSurface(cornerRadius: 10)
+        return text
     }
 
-    private func bands(fraction: Double?, merge: Bool = false) -> some View {
-        Canvas { context, size in
-            let w = size.width
-            let mid = size.height / 2
-            func ribbon(from: CGFloat, to: CGFloat, width: CGFloat, color: Color) {
-                guard width > 0 else { return }
-                let r = width / 2
-                var shape = Path()
-                shape.move(to: CGPoint(x: 0, y: from - r))
-                shape.addCurve(to: CGPoint(x: w, y: to - r),
-                               control1: CGPoint(x: 0.45 * w, y: from - r),
-                               control2: CGPoint(x: 0.55 * w, y: to - r))
-                shape.addLine(to: CGPoint(x: w, y: to + r))
-                shape.addCurve(to: CGPoint(x: 0, y: from + r),
-                               control1: CGPoint(x: 0.55 * w, y: to + r),
-                               control2: CGPoint(x: 0.45 * w, y: from + r))
-                shape.closeSubpath()
-                context.fill(shape, with: .linearGradient(
-                    Gradient(colors: [color.opacity(0.2), color.opacity(0.6)]),
-                    startPoint: .zero, endPoint: CGPoint(x: w, y: 0)))
-            }
-            let top = CGFloat(fraction ?? 0) * 36
-            let bottom = 36 - top
-            ribbon(from: mid - bottom / 2, to: 20, width: top, color: Brand.calm)
-            ribbon(from: mid + top / 2, to: fraction == nil ? mid : size.height - 20,
-                   width: bottom, color: Brand.primary)
+    private func watts(_ value: Double) -> String {
+        if value > 0, value < 0.1 { return "<0.1 W" }
+        return String(format: "%.1f W", value)
+    }
+
+    private func terminal(_ text: String, _ icon: String, tint: Color,
+                          watts value: Double? = nil, height: CGFloat = 64) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 16)).foregroundStyle(tint)
+            Text(text).foregroundStyle(.secondary)
+            if let value { reading(value).padding(.top, 2) }
         }
-        .scaleEffect(x: merge ? -1 : 1, y: 1)
-        .accessibilityHidden(true)
+        .frame(width: 56, height: height)
+        .cardSurface(cornerRadius: 10, fill: Brand.raisedFill)
+    }
+
+    private func reading(_ value: Double) -> some View {
+        Text(watts(value))
+            .font(.system(size: 12, weight: .medium, design: .rounded))
+            .monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.92)
+    }
+
+    private var supply: some View {
+        GeometryReader { proxy in
+            let x = proxy.size.width / 2
+            if !charging && !assisted {
+                band(68, 68, width: 56, color: Brand.primary)
+                reading(flow.system).position(x: x, y: 68)
+            } else {
+                let battery = abs(flow.battery)
+                let lower = assisted ? flow.input : flow.system
+                let top = 70 * battery / (lower + battery)
+                let bottom = 70 - top
+                let upperOrigin = 68 - bottom / 2
+                let lowerOrigin = 68 + top / 2
+                ZStack {
+                    band(upperOrigin, 33, width: top, color: Brand.calm)
+                    band(lowerOrigin, 103, width: bottom, color: assisted ? Brand.warm : Brand.primary)
+                }
+                .scaleEffect(x: assisted ? -1 : 1, y: 1)
+                reading(battery).position(x: x, y: (upperOrigin + 33) / 2)
+                reading(lower).position(x: x, y: (lowerOrigin + 103) / 2)
+            }
+        }
+    }
+
+    private func components(_ split: ComponentEnergy.Split) -> some View {
+        let rows: [(label: String, value: Double, color: Color)] =
+            [("CPU", split.cpu, Color.purple), ("GPU", split.gpu, Brand.warm),
+             ("Other", split.other, Brand.secondary)].compactMap { label, value, color in
+                value.map { (label, $0, color) }
+            }
+        return GeometryReader { proxy in
+            let step = proxy.size.height / CGFloat(rows.count)
+            let span = proxy.size.width - 46
+            ForEach(rows.indices, id: \.self) { index in
+                let row = rows[index]
+                let y = (CGFloat(index) + 0.5) * step
+                let above = rows.prefix(index).reduce(0) { $0 + $1.value }
+                let start = macY + 52 * ((above + row.value / 2) / flow.system - 0.5)
+                band(start, y, width: min(step - 8, 52 * row.value / flow.system), color: row.color)
+                    .frame(width: span)
+                reading(row.value)
+                    .padding(.horizontal, 3).padding(.vertical, 1)
+                    .background(Brand.meterLabelFill, in: RoundedRectangle(cornerRadius: 4))
+                    .position(x: span * 0.54, y: start * 0.36 + y * 0.64)
+                Text(row.label)
+                    .frame(width: 42, height: 26)
+                    .cardSurface(cornerRadius: 8, fill: Brand.raisedFill)
+                    .position(x: proxy.size.width - 21, y: y)
+            }
+        }
+    }
+
+    @ViewBuilder private func band(_ start: CGFloat, _ end: CGFloat, width: CGFloat, color: Color) -> some View {
+        if width > 0 {
+            let ribbon = PowerRibbon(start: start, end: end, thickness: max(1, width))
+            ribbon.fill(LinearGradient(colors: [color.opacity(0.19), color.opacity(0.42)],
+                                       startPoint: .leading, endPoint: .trailing))
+                .overlay(ribbon.stroke(color.opacity(0.52), lineWidth: 0.75))
+        }
+    }
+}
+
+/// Smooth horizontal tangents where a stream meets its terminals.
+private struct PowerRibbon: Shape {
+    let start: CGFloat
+    let end: CGFloat
+    let thickness: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let width = rect.width
+        let r = thickness / 2
+        var path = Path()
+        path.move(to: CGPoint(x: 0, y: start - r))
+        path.addCurve(to: CGPoint(x: width, y: end - r),
+                      control1: CGPoint(x: width * 0.45, y: start - r),
+                      control2: CGPoint(x: width * 0.55, y: end - r))
+        path.addLine(to: CGPoint(x: width, y: end + r))
+        path.addCurve(to: CGPoint(x: 0, y: start + r),
+                      control1: CGPoint(x: width * 0.55, y: end + r),
+                      control2: CGPoint(x: width * 0.45, y: start + r))
+        path.closeSubpath()
+        return path
     }
 }
 
 struct LivePowerFlowView: View {
     @Environment(SensorManager.self) private var sensors
-    @State private var flow: PowerFlow?
 
     var body: some View {
-        Group {
-            if let flow {
-                PowerFlowView(flow: flow)
-            } else {
-                Text("Power split unavailable").font(Brand.labelFont).foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 86)
-        .task(id: sensors.sensorRevision) {
-            let reading = await PowerFlowReader.read()
-            guard !Task.isCancelled else { return }
-            flow = reading
-        }
-    }
-}
-
-struct PowerControls: View {
-    @Environment(EnergyController.self) private var energy
-    @State private var pending: EnergySettings.Choice?
-
-    var body: some View {
-        GlassCard {
-            VStack(spacing: 8) {
-                PowerBar()
-                Divider().opacity(0.3)
-                if let pending {
-                    HStack {
-                        Text("\(pending.source.title) · \(pending.mode.systemName)\nSaved in macOS. Requires admin.")
-                            .font(Brand.labelFont)
-                        Spacer()
-                        Button("Cancel") { self.pending = nil }
-                        Button("Apply") {
-                            self.pending = nil
-                            energy.apply(pending)
-                        }
-                        .disabled(energy.busy)
-                    }
-                    .controlSize(.small)
-                } else if energy.settings.modes.isEmpty {
-                    Text(energy.busy ? "Reading energy modes…" : "Energy modes unavailable")
-                        .font(Brand.labelFont).foregroundStyle(.secondary).frame(height: 40)
+        if let flow = sensors.powerFlow {
+            PowerFlowView(flow: flow)
+        } else {
+            VStack(spacing: 4) {
+                if let watts = sensors.systemWatts {
+                    Text(String(format: "%.1f W", watts))
+                        .font(Brand.titleFont).monospacedDigit()
+                    Text("SMC estimate · power split unavailable")
                 } else {
-                    HStack {
-                        ForEach(EnergySettings.Source.allCases, id: \.self) { source in
-                            if let mode = energy.settings.modes[source] {
-                                modeMenu(source, mode)
-                            }
-                        }
-                    }
-                    .disabled(energy.busy)
-                    if let message = energy.message {
-                        Text(message).font(Brand.labelFont).foregroundStyle(.secondary)
-                    }
+                    Text("Power readings unavailable")
                 }
             }
+            .font(Brand.labelFont)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 80)
         }
-        .onAppear { energy.refresh() }
-    }
-
-    private func modeMenu(_ source: EnergySettings.Source, _ current: EnergySettings.Mode) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(source.title).font(Brand.labelFont).foregroundStyle(.secondary)
-            Menu {
-                ForEach(energy.settings.options(for: source), id: \.self) { mode in
-                    Button("\(mode.title) · \(mode.systemName)") {
-                        pending = .init(source: source, mode: mode)
-                    }
-                    .disabled(mode == current)
-                }
-            } label: {
-                Text(current.title).frame(maxWidth: .infinity)
-            }
-            .accessibilityLabel("\(source.title), \(current.systemName)")
-            .help("macOS saves a separate energy mode for each power source.")
-        }
-        .frame(maxWidth: .infinity)
     }
 }

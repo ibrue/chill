@@ -19,7 +19,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
 
     // Core objects owned by AppDelegate - injected into SwiftUI environment
     let settingsStore = ChillSettingsStore()
-    let sensorManager = SensorManager()
+    let sensorManager = SensorManager(defaults: UserDefaults(suiteName: ChillConstants.suiteName) ?? .standard)
     let fanController = FanController()
     let profileEngine = ProfileEngine(defaults: UserDefaults(suiteName: ChillConstants.suiteName) ?? .standard)
     let powerMonitor = PowerMonitor()
@@ -41,7 +41,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         _ = appMonitor
 
         // Wire sensor reads through the helper, and start the profile->fan loop.
-        sensorManager.attach(fanController: fanController) { [weak powerMonitor] in
+        let powerReader = PowerFlowReader()
+        sensorManager.attach(fanController: fanController, readFlow: { await powerReader.read() }) { [weak powerMonitor] in
             powerMonitor?.source ?? .unknown
         }
         NSWorkspace.shared.notificationCenter.addObserver(

@@ -12,6 +12,9 @@ struct SignificantEnergyView: View {
                 HStack {
                     Text("Top Apps by CPU Power")
                     Spacer()
+                    Text("GPU excluded")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                 }
                 .font(.system(size: 12, weight: .medium))
@@ -79,6 +82,7 @@ struct SignificantEnergyView: View {
         }
         .frame(height: 18)
         .accessibilityElement(children: .combine)
+        .help("Estimated CPU power over the last two seconds or less. Includes identifiable helpers. GPU, memory and display power are separate Mac-wide readings.")
     }
 
     // Resolve names only for visible rows. Never read arguments or paths.

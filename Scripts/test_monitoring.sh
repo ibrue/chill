@@ -8,6 +8,8 @@ swiftc Shared/SMCKeys.swift Chill/Models/MonitorSnapshot.swift Scripts/monitor_t
 .build/monitoring/monitor
 swiftc Shared/*.swift Chill/Models/MonitorSnapshot.swift Chill/Core/DeveloperTest.swift Scripts/developer_test_tests.swift -o .build/monitoring/developer-test
 .build/monitoring/developer-test
+swiftc Shared/*.swift Chill/Models/PowerFlow.swift Chill/Core/{ComponentMeter,PowerFlowReader}.swift Scripts/power_tests.swift -o .build/monitoring/power
+.build/monitoring/power
 swiftc Shared/*.swift ChillHelper/{ChillHelperDaemon,SMCBridgeHelper}.swift Scripts/helper_monitor_tests.swift -o .build/monitoring/helper-monitor
 .build/monitoring/helper-monitor
 swiftc Shared/*.swift ChillHelper/{ChillHelperDaemon,SMCBridgeHelper}.swift Scripts/fan_ack_tests.swift -o .build/monitoring/fan-ack

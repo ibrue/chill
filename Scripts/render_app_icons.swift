@@ -1,9 +1,9 @@
 import AppKit
 
-// Use the handoff's original artwork and heavier small-size variants.
+// Rasterize the editable Chill mark for the catalog, in-app UI and site.
 // Passing an output directory keeps the production catalog untouched.
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-let artwork = root.appendingPathComponent("design/liquid-glass/icon")
+let artwork = root.appendingPathComponent("design/airfoil")
 let catalog = root.appendingPathComponent("Chill/Assets.xcassets/AppIcon.appiconset")
 let output = CommandLine.arguments.dropFirst().first.map { URL(fileURLWithPath: $0) } ?? catalog
 
@@ -22,8 +22,7 @@ enum RenderError: Error {
 }
 
 func render(pixels: Int) throws -> Data {
-    let variant = pixels <= 16 ? "-tiny" : pixels <= 32 ? "-small" : ""
-    let source = artwork.appendingPathComponent("chill-icon\(variant).svg")
+    let source = artwork.appendingPathComponent("chill-icon.svg")
     guard let icon = NSImage(contentsOf: source),
           let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -55,4 +54,10 @@ for entry in entries {
     let image = try render(pixels: width * scale)
     try image.write(to: output.appendingPathComponent(entry.filename), options: .atomic)
     print("Rendered \(entry.filename)")
+}
+if CommandLine.arguments.count == 1 {
+    let mark = catalog.deletingLastPathComponent().appendingPathComponent("ChillMark.imageset")
+    try render(pixels: 128).write(to: mark.appendingPathComponent("ChillMark.png"), options: .atomic)
+    try render(pixels: 256).write(to: mark.appendingPathComponent("ChillMark@2x.png"), options: .atomic)
+    try render(pixels: 512).write(to: root.appendingPathComponent("docs/icon.png"), options: .atomic)
 }

@@ -126,7 +126,7 @@ enum DeveloperTest {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
         let date = ISO8601DateFormatter()
         let helperStatus = helper.map { $0.isEmpty ? "No helper readings" : "Helper responded" } ?? "Helper timed out"
-        let sample = MonitorSnapshot(helper ?? [:])
+        let sample = MonitorSnapshot(ChillConstants.sensorValues(helper ?? [:]))
         let raw = direct.values
         let detail: String
         if let error = direct.error {
@@ -142,6 +142,8 @@ enum DeveloperTest {
                 switch raw[standard] {
                 case 0: return "Fan \(index) Auto"
                 case 1: return "Fan \(index) Manual"
+                case 3 where raw[SMCKey.ftst] == 0 && M5ProGPUReader.machineModel() == "Mac16,8":
+                    return "Fan \(index) System (3)"
                 case .some: return "Fan \(index) unknown mode"
                 case nil: return raw[alternative] == nil ? "Fan \(index) unavailable" : "Fan \(index) only \(alternative) readable"
                 }
@@ -159,6 +161,14 @@ enum DeveloperTest {
             "Profile \(context.profile) • Auto Boost \(context.boost) • \(context.controlStatus)",
             summary
         ]
+        switch helper?[ChillConstants.helperRoot] {
+        case 1: lines.append("Helper privileges • running as root")
+        case 0: lines.append("Helper privileges • not running as root")
+        default: lines.append("Helper privileges • unknown")
+        }
+        if helper?[ChillConstants.helperResetPending] == 1 {
+            lines.append("Manual commands blocked • helper awaiting Auto reset")
+        }
         if let failure = context.lastBoostFailure {
             lines.append("Last boost stop \(date.string(from: failure.date)) • \(failure.reason)")
         }

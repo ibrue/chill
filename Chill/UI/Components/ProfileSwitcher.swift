@@ -53,18 +53,34 @@ struct ProfilePill: View {
     var compact = false
 
     var body: some View {
+        if compact {
+            Button(action: action) {
+                Text(profile.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 32)
+            }
+            .buttonStyle(PopupButtonStyle(selected: isSelected))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        } else {
+            settingsButton
+        }
+    }
+
+    private var settingsButton: some View {
         // The default continuous capsule can leave vertical stroke fragments
         // at this height. Use the same circular path for all three layers.
         let shape = Capsule(style: .circular)
-        Button(action: action) {
-            HStack(spacing: compact ? 4 : 6) {
-                if !compact { Image(systemName: profile.sfSymbol).accessibilityHidden(true) }
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: profile.sfSymbol).accessibilityHidden(true)
                 Text(profile.name)
             }
             .font(.system(size: 12, weight: .medium, design: .rounded))
             .fixedSize()
-            .padding(.horizontal, compact ? 10 : 12)
-            .frame(maxWidth: compact ? .infinity : nil, minHeight: 32)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
             .foregroundStyle(isSelected ? Brand.onPrimary : Color.primary)
             .background {
                 if isSelected {

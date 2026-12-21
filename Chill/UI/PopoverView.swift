@@ -6,38 +6,52 @@ struct PopoverView: View {
     @Environment(FanController.self) var fanController
     @Environment(ProfileEngine.self) var profileEngine
     @Environment(UpdateController.self) var updateController
+    @Environment(PowerMonitor.self) var powerMonitor
 
     @Environment(\.colorScheme) private var scheme
 
+    var maxHeight: CGFloat = 900
     var onOpenSettings: () -> Void = {}
+    @State private var measuredHeight: CGFloat = 706
 
     var body: some View {
-        VStack(spacing: 14) {
-            header
-            powerFlowCard
-            if !sensorManager.isFanless { profileControls }
-            bottomRow
+        ScrollView {
+            VStack(spacing: 12) {
+                powerFlowCard
+                if !sensorManager.isFanless { profileControls }
+                bottomRow
+                PowerBar().popupCard()
+            }
+            .padding(16)
+            .frame(width: 402)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if height > 0 { measuredHeight = ceil(height) }
+            }
         }
-        .padding(16)
-        .frame(width: 388)
-        .fixedSize(horizontal: false, vertical: true)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 402, height: min(maxHeight, measuredHeight))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .background(backgroundLayer)
     }
 
     // MARK: - Pieces
 
     private var backgroundLayer: some View {
-        GlassSurface(cornerRadius: 22, tint: scheme == .dark
-                     ? Color(red: 0.045, green: 0.065, blue: 0.095).opacity(0.78)
-                     : Color(red: 0.94, green: 0.96, blue: 0.99).opacity(0.80))
+        GlassSurface(cornerRadius: 24, tint: scheme == .dark ? .black.opacity(0.16) : .white.opacity(0.18))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: Brand.primary.opacity(scheme == .dark ? 0.24 : 0.16), location: 0.21),
+                        .init(color: .clear, location: 0.52)
+                    ], startPoint: .top, endPoint: .bottom))
+                    .allowsHitTesting(false)
+            }
             .ignoresSafeArea()
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            BrandMark()
-            nowChip
-            Spacer()
+    private var actions: some View {
+        HStack(spacing: 6) {
             if updateController.isUpdaterEnabled {
                 iconButton("arrow.down.circle", help: "Check for Updates") {
                     updateController.checkForUpdates()
@@ -54,32 +68,19 @@ struct PopoverView: View {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.primary)
-                .frame(width: 28, height: 28)
+                .frame(width: 30, height: 30)
                 .contentShape(Circle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(PopupButtonStyle())
         .accessibilityLabel(help)
         .help(help)
     }
 
     private var powerFlowCard: some View {
-        GlassCard {
-            VStack(spacing: 8) {
-                HStack {
-                    Text("Power flow").font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    if let date = sensorManager.powerFlow?.updatedAt {
-                        let age = max(0, Int(Date().timeIntervalSince(date)))
-                        Text(age < 2 ? "Just updated" : "Updated \(age)s ago")
-                            .font(.system(size: 11)).monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .help("When macOS last updated the battery reading")
-                    }
-                }
-                LivePowerFlowView().frame(height: 120)
-                Divider()
-                SignificantEnergyView()
-            }
+        VStack(spacing: 12) {
+            PowerPanel(sample: sensorManager.powerSample, estimate: sensorManager.systemWatts,
+                       source: powerMonitor.source) { actions }
+            SignificantEnergyView().popupCard()
         }
     }
 
@@ -131,23 +132,6 @@ struct PopoverView: View {
         .padding(.vertical, 2)
     }
 
-    private var nowChip: some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(Brand.tierColor(for: sensorManager.displayedCPU))
-                .frame(width: 7, height: 7)
-            Text(sensorManager.displayedCPU > 0
-                 ? String(format: "%.0f°C", sensorManager.displayedCPU)
-                 : "-")
-                .font(Brand.chipFont)
-                .monospacedDigit()
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(Brand.tierFill(for: sensorManager.displayedCPU), in: Capsule())
-        .help("CPU temperature")
-    }
-
     private var sensorRow: some View {
         HStack(spacing: 8) {
             TempPill(temp: sensorManager.displayedCPU, label: "CPU")
@@ -158,24 +142,21 @@ struct PopoverView: View {
     }
 
     private var bottomRow: some View {
-        GlassCard {
-            PowerBar {
-                VStack(spacing: 11) {
-                    sensorRow
-                    Divider()
-                    if !sensorManager.isFanless {
-                        HStack(spacing: 12) {
-                            FanReadout(fanIndex: 0, rpm: sensorManager.monitor.fan0, isManual: fanController.isManualMode)
-                            if sensorManager.monitor.count == 2 {
-                                FanReadout(fanIndex: 1, rpm: sensorManager.monitor.fan1, isManual: fanController.isManualMode)
-                            }
-                        }
-                    } else {
-                        Text("No fans reported").font(Brand.labelFont).foregroundStyle(.secondary)
+        VStack(spacing: 11) {
+            sensorRow
+            Divider()
+            if !sensorManager.isFanless {
+                HStack(spacing: 12) {
+                    FanReadout(fanIndex: 0, rpm: sensorManager.monitor.fan0, isManual: fanController.isManualMode)
+                    if sensorManager.monitor.count == 2 {
+                        FanReadout(fanIndex: 1, rpm: sensorManager.monitor.fan1, isManual: fanController.isManualMode)
                     }
                 }
+            } else {
+                Text("No fans reported").font(Brand.labelFont).foregroundStyle(.secondary)
             }
         }
+        .popupCard()
     }
 }
 

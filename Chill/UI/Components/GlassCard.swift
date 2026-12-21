@@ -1,5 +1,53 @@
 import SwiftUI
 
+/// The popup shares one glass backdrop. These inset surfaces add a narrow
+/// specular edge without stacking another blur over the whole window.
+struct PopupGlass<S: InsettableShape>: View {
+    let shape: S
+    var selected = false
+    var raised = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    var body: some View {
+        let dark = scheme == .dark
+        let base = solid ? Color(nsColor: .controlBackgroundColor) :
+            Color.white.opacity(dark ? (raised ? 0.18 : 0.14) : (raised ? 0.68 : 0.48))
+        let edge = LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.18),
+                                           .white.opacity(0.12), .white.opacity(0.62)],
+                                  startPoint: .top, endPoint: .bottom)
+        shape.fill(selected ? Color(red: 0.01, green: 0.43, blue: 0.87) : base)
+            .overlay(shape.fill(LinearGradient(colors: [
+                .white.opacity(raised ? 0.11 : 0.045), .clear, .clear, .white.opacity(0.04)
+            ], startPoint: .top, endPoint: .bottom)))
+            .overlay(shape.strokeBorder(edge, lineWidth: 1.5).blur(radius: 2).opacity(0.22).clipShape(shape))
+            .overlay(shape.strokeBorder(edge, lineWidth: 0.65))
+            .overlay(shape.strokeBorder(.black.opacity(dark ? 0.08 : 0.1), lineWidth: 0.5).padding(-0.5))
+            .shadow(color: .black.opacity(dark ? 0.19 : 0.09), radius: raised ? 3 : 7, y: raised ? 2 : 3)
+            .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    func popupCard() -> some View {
+        padding(12).background(PopupGlass(shape: RoundedRectangle(cornerRadius: 18, style: .continuous)))
+    }
+}
+
+struct PopupButtonStyle: ButtonStyle {
+    var selected = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        let pill = Capsule(style: .circular)
+        configuration.label
+            .foregroundStyle(selected ? Color.white : Color.primary)
+            .background(PopupGlass(shape: pill, selected: selected, raised: true))
+            .contentShape(pill)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+    }
+}
+
 /// Cards share the material of their containing surface.
 struct GlassCard<Content: View>: View {
     var cornerRadius: CGFloat = 14

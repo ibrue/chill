@@ -36,6 +36,8 @@ struct HelperMonitorTests {
             let values = poll(model, ["Tp0j": 39, "Tg0j": 101, "F0Ac": 0, "F1Ac": 0])
             precondition(values["Tp09"] == 39 && values["Tg0j"] == 101 && values["Tg05"] == nil)
             precondition(values["FNum"] == 2 && values["F1Ac"] == 0)
+            precondition(values[ChillConstants.helperRoot] == (geteuid() == 0 ? 1 : 0))
+            precondition(values[ChillConstants.helperResetPending] == 0)
             precondition(poll(model, ["Tp0j": 44])["Tg0j"] == nil)
             precondition(poll(model, ["Tg05": 53, "Tg0j": 102])["Tg05"] == 53)
             precondition(!bridge.queries.contains("Tg0j"))

@@ -1,12 +1,22 @@
 import SwiftUI
 
-/// The mode editor takes the place of the readouts so the popup stays put.
-struct PowerBar<Readings: View>: View {
+func batteryIcon(percent: Int?, charging: Bool) -> String {
+    if charging { return "battery.100.bolt" }
+    guard let percent else { return "battery.0" }
+    switch percent {
+    case 76...: return "battery.100"
+    case 51...: return "battery.75"
+    case 26...: return "battery.50"
+    case 1...: return "battery.25"
+    default: return "battery.0"
+    }
+}
+
+/// Keep both saved modes in view. A selection only stages a change.
+struct PowerBar: View {
     @Environment(PowerMonitor.self) private var power
     @Environment(EnergyController.self) private var energy
-    @State private var editing = false
     @State private var pending: EnergySettings.Choice?
-    @ViewBuilder let readings: Readings
 
     private var source: EnergySettings.Source? {
         switch power.source {
@@ -16,83 +26,14 @@ struct PowerBar<Readings: View>: View {
         }
     }
 
-    private var caption: String {
-        if energy.busy { return "Checking…" }
-        if energy.settings.modes.isEmpty { return "Unavailable" }
-        if editing { return "Done" }
-        return source.flatMap { energy.settings.modes[$0]?.systemName } ?? ""
-    }
-
     var body: some View {
-        VStack(spacing: 10) {
-            Group {
-                if editing {
-                    EnergyModeEditor(settings: energy.settings, active: source, busy: energy.busy,
-                                     message: energy.message, pending: $pending) { choice in
-                        pending = nil
-                        energy.apply(choice)
-                    }
-                } else {
-                    readings
-                }
-            }
-            .frame(height: 108)
-            Divider()
-            HStack(spacing: 6) {
-                Button {
-                    pending = nil
-                    editing.toggle()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bolt.fill").foregroundStyle(Brand.warmText)
-                        Text("Energy modes").font(Brand.cardTitleFont)
-                        Text(caption).font(Brand.labelFont)
-                            .foregroundStyle(editing ? Brand.coolText : Color.secondary)
-                        Image(systemName: editing ? "chevron.down" : "chevron.up")
-                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!editing && (energy.busy || energy.settings.modes.isEmpty))
-                .help(editing ? "Return to temperatures and fan speeds" : "Choose macOS energy modes for battery and charger")
-                .accessibilityValue(editing ? "Expanded" : caption)
-                batteryStatus.fixedSize()
-            }
-            .font(.system(size: 13, weight: .medium, design: .rounded))
-            if !editing, let message = energy.message {
-                Text(message).font(Brand.labelFont).foregroundStyle(.secondary)
-            }
+        EnergyModeEditor(settings: energy.settings, active: source, percent: power.batteryPercent,
+                         charging: power.isCharging, busy: energy.busy, message: energy.message,
+                         pending: $pending) { choice in
+            pending = nil
+            energy.apply(choice)
         }
         .onAppear { energy.refresh() }
-    }
-
-    @ViewBuilder private var batteryStatus: some View {
-        if power.source == .unknown {
-            Text("—").foregroundStyle(.secondary)
-        } else if power.isOnAC && !power.isCharging {
-            Label("AC", systemImage: "powerplug.fill").foregroundStyle(Brand.calmText)
-        } else if let percent = power.batteryPercent {
-            HStack(spacing: 5) {
-                Image(systemName: power.isCharging ? "battery.100.bolt" : batteryIcon(percent))
-                    .foregroundStyle(power.isCharging || percent > 30 ? Brand.calmText :
-                                        percent > 15 ? Brand.warmText : Brand.hotText)
-                Text("\(percent)%").monospacedDigit()
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(percent)% \(power.isCharging ? "charging" : "on battery")")
-            .help(power.isCharging ? "Charging" : "On battery")
-        } else {
-            Text(power.isCharging ? "Charging" : "On battery")
-        }
-    }
-
-    private func batteryIcon(_ p: Int) -> String {
-        if p > 75 { return "battery.100" }
-        if p > 50 { return "battery.75" }
-        if p > 25 { return "battery.50" }
-        return p > 0 ? "battery.25" : "battery.0"
     }
 }
 
@@ -102,50 +43,80 @@ struct EnergyModeEditor: View {
 
     let settings: EnergySettings
     let active: Source?
+    let percent: Int?
+    let charging: Bool
     let busy: Bool
     let message: String?
     @Binding var pending: Choice?
     let apply: (Choice) -> Void
 
+    private func icon(for mode: EnergySettings.Mode) -> String {
+        switch mode {
+        case .adaptive: return "sparkles"
+        case .saver: return "battery.25"
+        case .full: return "bolt.fill"
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
+            if settings.modes.isEmpty {
+                HStack {
+                    Text(busy ? "Checking energy modes…" : "Energy modes unavailable")
+                    Spacer()
+                    if let percent { Text("\(percent)%") }
+                }
+                .font(Brand.labelFont)
+            }
             ForEach(Source.allCases, id: \.self) { source in
                 if let current = settings.modes[source] {
-                    HStack(spacing: 8) {
-                        Image(systemName: source == .battery ? "battery.75" : "powerplug.fill")
-                            .frame(width: 18)
-                            .foregroundStyle(source == active ? Brand.coolText : Color.secondary)
-                        Text(source == .battery ? "Battery" : "Charger")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 59, alignment: .leading)
-                        HStack(spacing: 2) {
+                    HStack(spacing: 10) {
+                        Image(systemName: source == .battery ? batteryIcon(percent: percent, charging: charging) : "powerplug.fill")
+                            .frame(width: 22)
+                            .foregroundStyle(source == .battery && !charging && (percent ?? 100) <= 15 ? Brand.hotText : Color.primary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 5) {
+                                Text(source == .battery ? "On Battery" : "On Power Adapter")
+                                    .font(.system(size: 12, weight: .semibold))
+                                if active == source {
+                                    Circle().fill(Brand.coolText).frame(width: 5, height: 5)
+                                        .accessibilityLabel("Current power source")
+                                }
+                            }
+                            HStack(spacing: 4) {
+                                Text(current.systemName)
+                                if source == .battery, let percent {
+                                    Text("· \(percent)%").monospacedDigit()
+                                }
+                            }
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        }
+                        .lineLimit(1)
+                        Spacer(minLength: 0)
+                        HStack(spacing: 10) {
                             ForEach(settings.displayModes(for: source), id: \.self) { mode in
                                 let selected = (pending?.source == source ? pending?.mode : current) == mode
                                 Button {
                                     pending = mode == current ? nil : Choice(source: source, mode: mode)
                                 } label: {
-                                    Text(mode.shortName)
-                                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                                        .frame(maxWidth: .infinity, minHeight: 26)
-                                        .foregroundStyle(selected ? Brand.onPrimary : Color.primary)
-                                        .background(selected ? Brand.primary : .clear,
-                                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                        .contentShape(Rectangle())
+                                    Image(systemName: icon(for: mode))
+                                        .font(.system(size: 14, weight: .medium))
+                                        .frame(width: 32, height: 32)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PopupButtonStyle(selected: selected))
                                 .help(mode.systemName)
                                 .accessibilityLabel("\(source.title), \(mode.systemName)")
                                 .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
-                        .padding(2)
-                        .cardSurface(cornerRadius: 9, fill: Color.primary.opacity(0.065))
                         .disabled(busy || (pending != nil && pending?.source != source))
                     }
                 }
             }
-            HStack(spacing: 8) {
-                if let pending {
+            if let pending {
+                Divider()
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("\(pending.source.title) · \(pending.mode.systemName)").fontWeight(.medium)
                         Text("Requires admin approval").foregroundStyle(.secondary)
@@ -154,15 +125,13 @@ struct EnergyModeEditor: View {
                     Button("Cancel") { self.pending = nil }
                     Button("Apply") { apply(pending) }
                         .buttonStyle(.borderedProminent).disabled(busy)
-                } else {
-                    Text(message ?? (busy ? "Checking macOS settings…" : "macOS switches modes when you plug in or unplug."))
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
                 }
+                .font(.system(size: 11))
+                .controlSize(.small)
+            } else if let message {
+                Text(message).font(Brand.labelFont).foregroundStyle(.secondary)
             }
-            .font(.system(size: 11))
-            .controlSize(.small)
-            .frame(height: 32)
         }
+        .frame(maxWidth: .infinity, minHeight: 74)
     }
 }

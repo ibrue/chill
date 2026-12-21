@@ -96,7 +96,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     /// screen.
     private func makePopover() -> NSPopover {
         let popover = NSPopover()
-        let popoverView = PopoverView(onOpenSettings: { [weak self] in
+        let screen = statusItem?.button?.window?.screen ?? NSScreen.main
+        let maxHeight = max(320, (screen?.visibleFrame.height ?? 900) - 28)
+        let popoverView = PopoverView(maxHeight: maxHeight, onOpenSettings: { [weak self] in
             self?.showSettingsWindow()
         })
             .environment(settingsStore)

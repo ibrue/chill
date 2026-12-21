@@ -71,6 +71,16 @@ struct DeveloperTestTests {
             precondition(result.text.contains(line), line)
         }
         precondition(!result.text.contains("PrivateKey"))
+        precondition(result.text.contains("Helper privileges • unknown"))
+        for flag: Float in [0, 1] {
+            let flags = [ChillConstants.helperRoot: flag, ChillConstants.helperResetPending: 1 - flag]
+            let reply = helper.merging(flags) { _, new in new }
+            let report = DeveloperTest.report(context, helper: reply, direct: direct)
+            precondition(report.text.contains(flag == 1 ? "privileges • running as root" : "privileges • not running as root"))
+            precondition(report.text.contains("Manual commands blocked") == (flag == 0))
+            precondition(ChillConstants.sensorValues(flags).isEmpty)
+            precondition(ChillConstants.sensorValues(reply) == helper)
+        }
         let missing = await DeveloperTest.run(context: context, readHelper: { $0([:]) },
                                               readDirect: { .init(error: "AppleSMC open failed") })
         precondition(missing.summary == "No helper readings · AppleSMC open failed")

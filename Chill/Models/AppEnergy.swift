@@ -125,10 +125,18 @@ struct AppEnergy {
         while intervals.count > 1, now.timeIntervalSince(intervals[0].start) > 2.25 {
             intervals.removeFirst()
         }
-        let seconds = now.timeIntervalSince(intervals[0].start)
         let readings = energy.keys.compactMap { owner -> Reading? in
-            let joules = intervals.reduce(0) { $0 + ($1.joules[owner] ?? 0) }
-            return joules > 0 ? Reading(id: owner.pid, watts: joules / seconds) : nil
+            // A newly launched app may have just one measured interval in a
+            // full window. Missing samples are unknown, never zero-watt time.
+            var joules = 0.0
+            var start = now
+            for interval in intervals.reversed() {
+                guard let measured = interval.joules[owner] else { break }
+                joules += measured
+                start = interval.start
+            }
+            guard joules > 0, start < now else { return nil }
+            return Reading(id: owner.pid, watts: joules / now.timeIntervalSince(start))
         }.sorted { $0.watts == $1.watts ? $0.id < $1.id : $0.watts > $1.watts }
         return .ready(Array(readings.prefix(5)))
     }

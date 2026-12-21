@@ -17,6 +17,7 @@ final class FanController: NSObject {
     private var commandGeneration: UInt64 = 0
     private var autoRequested = false
     private var autoAcknowledged = false
+    private var requestingManual = false
 
     var hasAutoAcknowledgement: Bool {
         isHelperConnected && autoRequested && autoAcknowledged && !isManualMode
@@ -24,6 +25,7 @@ final class FanController: NSObject {
 
     var controlStatus: String {
         guard isHelperConnected else { return "Helper offline · control unconfirmed" }
+        if requestingManual && !isManualMode { return "Requesting control…" }
         if autoRequested {
             return hasAutoAcknowledgement
                 ? "macOS Auto · helper acknowledged" : "Auto unconfirmed · check Diagnostics"
@@ -128,14 +130,20 @@ final class FanController: NSObject {
     /// Set manual fan mode with target RPM
     func setFanMode(manual: Bool, fanIndex: Int = 0, targetRPM: Float, completion: @escaping (Bool) -> Void) {
         commandGeneration &+= 1
+        let generation = commandGeneration
+        requestingManual = manual
+        let finish: (Bool) -> Void = { [weak self] accepted in
+            if self?.commandGeneration == generation { self?.requestingManual = false }
+            completion(accepted)
+        }
         autoRequested = false
         autoAcknowledged = false
         let currentConnection = connection
         guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in
             Self.logger.error("XPC fan command failed: \(error.localizedDescription, privacy: .public)")
-            DispatchQueue.main.async { completion(false) }
+            DispatchQueue.main.async { finish(false) }
         }) as? ChillXPCProtocol else {
-            DispatchQueue.main.async { completion(false) }
+            DispatchQueue.main.async { finish(false) }
             return
         }
 
@@ -145,7 +153,7 @@ final class FanController: NSObject {
                 if accepted {
                     self.isManualMode = manual
                 }
-                completion(accepted)
+                finish(accepted)
             }
         }
     }
@@ -153,6 +161,7 @@ final class FanController: NSObject {
     /// Return to auto mode
     func setAutoMode(completion: @escaping (Bool) -> Void) {
         commandGeneration &+= 1
+        requestingManual = false
         let generation = commandGeneration
         autoRequested = true
         autoAcknowledged = false
@@ -178,6 +187,10 @@ final class FanController: NSObject {
 
     /// Read sensor values from helper
     func readSensors(completion: @escaping ([String: Float]) -> Void) {
+        readDiagnosticSnapshot { completion(ChillConstants.sensorValues($0)) }
+    }
+
+    func readDiagnosticSnapshot(completion: @escaping ([String: Float]) -> Void) {
         guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in
             Self.logger.error("XPC sensor read failed: \(error.localizedDescription, privacy: .public)")
             DispatchQueue.main.async { completion([:]) }

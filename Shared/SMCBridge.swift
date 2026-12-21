@@ -230,6 +230,17 @@ class SMCBridge {
 
     // MARK: - Public API
 
+    /// Instantaneous power only. Never infer the backlight from brightness.
+    func readPowerRails() -> (system: Double?, backlight: Double?) {
+        func watts(_ key: String) -> Double? {
+            guard let reply = readSMC(key: key), reply.keyInfo.dataType == 0x666c7420,
+                  reply.keyInfo.dataSize == 4 else { return nil }
+            let value = Double(floatFromSMCBytes(reply.getBytesArray()))
+            return value.isFinite && value >= 0 && value <= 500 ? value : nil
+        }
+        return (watts(SMCKey.systemWatts), watts("PDBR"))
+    }
+
     /// Check the metadata before interpreting a padded response. In
     /// particular, a float can have a zero first byte without being Auto.
     static func validFanFormat(_ key: String, _ info: SMCKeyInfoData) -> Bool {

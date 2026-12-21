@@ -1,14 +1,13 @@
 import Foundation
 import IOKit
 
-/// Share a time-matched estimate between popup openings. When macOS holds
-/// the same battery snapshot for a minute we need just two counter samples.
+/// Share a matched system estimate and separate live chip readings.
 actor PowerFlowReader {
     private lazy var meter = ComponentMeter()
     private var history = ComponentHistory()
 
-    func read() -> PowerFlow? {
-        history.record(Self.snapshot(), at: Date()) { meter?.read() }
+    func read() -> PowerSample {
+        history.sample(Self.snapshot(), at: Date()) { meter?.read() }
     }
 
     private static func snapshot() -> PowerFlow? {

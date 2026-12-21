@@ -58,9 +58,9 @@ final class SensorManager {
     @ObservationIgnored private var powerSource: () -> AdaptiveDetector.Source = { .unknown }
     @ObservationIgnored private var detector: AdaptiveDetector
     @ObservationIgnored private var heat = AdaptiveHeat()
-    @ObservationIgnored private var readFlow: (() async -> PowerFlow?)?
+    @ObservationIgnored private var readFlow: (() async -> PowerSample?)?
     @ObservationIgnored private var flowTask: Task<Void, Never>?
-    @ObservationIgnored private var currentFlow: PowerFlow?
+    @ObservationIgnored private var currentFlow: PowerSample?
     @ObservationIgnored private var uiUpdatesEnabled = false
 
     // MARK: - Published Values
@@ -118,7 +118,8 @@ final class SensorManager {
     private(set) var powerRevision: UInt64 = 0
     var adaptive: AdaptiveDetector { _ = powerRevision; return detector }
     var adaptiveHeat: AdaptiveHeat { observeRevision(); return heat }
-    var powerFlow: PowerFlow? { _ = powerRevision; return currentFlow }
+    var powerSample: PowerSample? { _ = powerRevision; return currentFlow }
+    var powerFlow: PowerFlow? { powerSample?.snapshot }
     var fanCount: Int {
         get { observeRevision(); return rawFanCount }
         set { rawFanCount = newValue; publishRevision() }
@@ -175,7 +176,7 @@ final class SensorManager {
 
     /// Inject the FanController used for XPC-mediated SMC reads.
     /// Must be called once at startup before polling produces values.
-    func attach(fanController: SensorReadingProvider, readFlow: @escaping () async -> PowerFlow?,
+    func attach(fanController: SensorReadingProvider, readFlow: @escaping () async -> PowerSample?,
                 powerSource: @escaping () -> AdaptiveDetector.Source) {
         self.readFlow = readFlow
         self.powerSource = powerSource
@@ -239,14 +240,14 @@ final class SensorManager {
         if readFlow != nil {
             refreshPower(source: source, at: date)
         } else {
-            recordPower(flow, source: source, at: date)
+            recordPower(PowerSample(snapshot: flow), source: source, at: date)
         }
     }
 
-    private func recordPower(_ flow: PowerFlow?, source: AdaptiveDetector.Source, at date: Date,
+    private func recordPower(_ flow: PowerSample?, source: AdaptiveDetector.Source, at date: Date,
                              controlSample: MonitorSnapshot? = nil) {
         currentFlow = flow
-        detector.record(controlSample ?? snapshot, source: source, at: date, flow: flow)
+        detector.record(controlSample ?? snapshot, source: source, at: date, flow: flow?.snapshot)
         if uiUpdatesEnabled { powerRevision &+= 1 }
     }
 

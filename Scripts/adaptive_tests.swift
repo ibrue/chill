@@ -372,19 +372,19 @@ struct AdaptiveTests {
         var history = ComponentHistory()
         let date = Date()
         let flow = PowerFlow(telemetry: ["SystemLoad": 19000], external: false, updatedAt: date)!
-        precondition(history.record(flow, at: date) { before } == flow)
-        let matched = history.record(flow, at: date.addingTimeInterval(2)) { now }
+        precondition(history.sample(flow, at: date) { before }.snapshot == flow)
+        let matched = history.sample(flow, at: date.addingTimeInterval(2)) { now }.snapshot
         precondition(matched?.components?.other == 13)
-        let reused = history.record(flow, at: date.addingTimeInterval(30)) { fatalError("Repeated sample") }
+        let reused = history.sample(flow, at: date.addingTimeInterval(30)) { nil }.snapshot
         precondition(reused == matched)
-        let old = history.record(flow, at: date.addingTimeInterval(91)) { fatalError("Expired sample") }
+        let old = history.sample(flow, at: date.addingTimeInterval(91)) { nil }.snapshot
         precondition(old == nil)
-        let missed = history.record(flow, at: date.addingTimeInterval(30)) { fatalError("Stale split") }
+        let missed = history.sample(flow, at: date.addingTimeInterval(30)) { nil }.snapshot
         precondition(missed == flow)
         let ac = PowerFlow(telemetry: ["SystemPowerIn": 22000, "BatteryPower": 3000, "SystemLoad": 19000],
                            external: true, updatedAt: date)!
-        precondition(history.record(flow, at: date) { before } == flow)
-        precondition(history.record(ac, at: date.addingTimeInterval(2)) { now } == ac)
+        precondition(history.sample(flow, at: date) { before }.snapshot == flow)
+        precondition(history.sample(ac, at: date.addingTimeInterval(2)) { now }.snapshot == ac)
     }
 
     static func testAppEnergy() {
@@ -450,6 +450,23 @@ struct AdaptiveTests {
         }
         precondition(popup.record(counters(12), at: now.addingTimeInterval(6)) == .measuring)
         precondition(popup.record([:], at: now.addingTimeInterval(6.5)) == .unavailable)
+        // A new app's first half-second must not be averaged over the older
+        // app's two seconds. A gap resets its window, a measured zero does not.
+        monitor = AppEnergy()
+        func worker(_ tick: UInt64?) -> AppEnergy.State {
+            var readings = [pid_t(1): counters(1)[1]!]
+            if let tick {
+                readings[5] = Counter(app: 5, start: 5, nanojoules: tick * 1_000_000_000)
+            }
+            return poll(readings, gap: 0.5)
+        }
+        for _ in 0..<4 { _ = worker(nil) }
+        precondition(worker(1) == .ready([]))
+        precondition(worker(3) == .ready([.init(id: 5, watts: 4)]))
+        precondition(worker(3) == .ready([.init(id: 5, watts: 2)]))
+        precondition(worker(nil) == .ready([]))
+        precondition(worker(6) == .ready([]))
+        precondition(worker(9) == .ready([.init(id: 5, watts: 6)]))
         // A short-lived worker contributes while in the window, then expires.
         monitor = AppEnergy()
         _ = poll(counters(1))

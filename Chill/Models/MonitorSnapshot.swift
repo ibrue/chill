@@ -28,7 +28,7 @@ struct MonitorSnapshot {
         watts = power.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         cpu = readings[SMCKey.cpuComplex].flatMap { (10...125).contains($0) ? $0 : nil }
         gpu = readings[SMCKey.gpuDie].flatMap { (10...125).contains($0) ? $0 : nil }
-        supplementalGPU = gpu == nil ? M5ProGPUReader.candidates.lazy.compactMap { key -> (String, Float)? in
+        supplementalGPU = gpu == nil ? SupplementalGPUReader.candidates.lazy.compactMap { key -> (String, Float)? in
             guard let value = readings[key], (10...125).contains(value) else { return nil }
             return (key, value)
         }.first : nil

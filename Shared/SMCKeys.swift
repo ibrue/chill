@@ -9,6 +9,8 @@ enum SMCKey {
 
     // Fan 0 (primary/larger)
     static let fanMode0 = "F0Md"
+    /// M5 and later spell the mode key with a lowercase m and drop Ftst.
+    static let fanMode0Alt = "F0md"
     static let fanTarget0 = "F0Tg"
     static let fanActual0 = "F0Ac"
     static let fanMin0 = "F0Mn"
@@ -16,6 +18,7 @@ enum SMCKey {
 
     // Fan 1 (secondary/smaller)
     static let fanMode1 = "F1Md"
+    static let fanMode1Alt = "F1md"
     static let fanTarget1 = "F1Tg"
     static let fanActual1 = "F1Ac"
     static let fanMin1 = "F1Mn"
@@ -48,6 +51,14 @@ enum SMCKey {
         "Tp0X", "Tp0b", "Tp0f", "Tp0j", "Tp0n", "Tp0r", "Tp0v", "Tp0z",
         "Tp1h", "Tp1t", "Tp1p", "Tp1l", "TCXC",
     ]
+
+    /// Additional M6 cores. The same letters name different sensors on older
+    /// chips, so these are only read on Mac18 models.
+    static let m6CPUCoreSensors = ["Tp07", "Tp0E", "Tp0G", "Tp0I", "Tp0d", "Tp0g", "Tp0m"]
+
+    static func cpuCoreSensors(model: String) -> [String] {
+        model.hasPrefix("Mac18,") ? cpuCoreSensors + m6CPUCoreSensors : cpuCoreSensors
+    }
 
     /// CPU proximity sensor
     static let cpuProximity    = "TC0D"
@@ -103,14 +114,21 @@ enum SMCKey {
 
 /// Supplemental monitoring only. Keep these keys out of the profile sensor
 /// picker and never alias them to the GPU key used for fan control.
-struct M5ProGPUReader {
-    static let candidates = ["Tg0j", "Tg0U", "Tg0X", "Tg0d", "Tg0g", "Tg1Y", "Tg1c", "Tg1g"]
-    private let supported: Bool
+struct SupplementalGPUReader {
+    private static let m5Keys = ["Tg0j", "Tg0U", "Tg0X", "Tg0d", "Tg0g", "Tg1Y", "Tg1c", "Tg1g"]
+    private static let m6Keys = ["Tg1e", "Tg0d", "Tg0c", "Tg0b", "Tg1c", "Tg1d", "Tg07", "Tg1f",
+                                 "Tg09", "Tg0a", "Tg1g", "Tg1h"]
+    static let candidates = m5Keys + m6Keys.filter { !m5Keys.contains($0) }
+    private let keys: [String]
     private var selected: String?
     private var retryAfter: TimeInterval = 0
 
     init(model: String) {
-        supported = model == "Mac17,9" || model == "Mac17,8"
+        if model.hasPrefix("Mac18,") {
+            keys = Self.m6Keys
+        } else {
+            keys = model == "Mac17,9" || model == "Mac17,8" ? Self.m5Keys : []
+        }
     }
 
     static func machineModel() -> String {
@@ -123,11 +141,11 @@ struct M5ProGPUReader {
 
     mutating func read(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
                        using fetch: (String) -> Float?) -> (key: String, value: Float)? {
-        guard supported, uptime >= retryAfter else { return nil }
+        guard !keys.isEmpty, uptime >= retryAfter else { return nil }
         if let selected, let value = fetch(selected), (10...125).contains(value) {
             return (selected, value)
         }
-        for key in Self.candidates where key != selected {
+        for key in keys where key != selected {
             if let value = fetch(key), (10...125).contains(value) {
                 selected = key
                 return (key, value)

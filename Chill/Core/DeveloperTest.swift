@@ -25,11 +25,11 @@ enum DeveloperTest {
 
     static let fanKeys = [
         SMCKey.fanCount, SMCKey.ftst,
-        SMCKey.fanMode0, "F0md", SMCKey.fanTarget0, SMCKey.fanActual0, SMCKey.fanMin0, SMCKey.fanMax0,
-        SMCKey.fanMode1, "F1md", SMCKey.fanTarget1, SMCKey.fanActual1, SMCKey.fanMin1, SMCKey.fanMax1
+        SMCKey.fanMode0, SMCKey.fanMode0Alt, SMCKey.fanTarget0, SMCKey.fanActual0, SMCKey.fanMin0, SMCKey.fanMax0,
+        SMCKey.fanMode1, SMCKey.fanMode1Alt, SMCKey.fanTarget1, SMCKey.fanActual1, SMCKey.fanMin1, SMCKey.fanMax1
     ]
-    static let gpuKeys = [SMCKey.gpuDie, SMCKey.gpuDieAlt] + M5ProGPUReader.candidates
-    static let keys = fanKeys + gpuKeys + SMCKey.cpuCoreSensors + [
+    static let gpuKeys = [SMCKey.gpuDie, SMCKey.gpuDieAlt] + SupplementalGPUReader.candidates
+    static let keys = fanKeys + gpuKeys + SMCKey.cpuCoreSensors + SMCKey.m6CPUCoreSensors + [
         SMCKey.cpuProximity, SMCKey.keyboardTemp, SMCKey.keyboardTempAlt,
         SMCKey.batteryTemp, SMCKey.ambientTemp, SMCKey.systemWatts
     ]
@@ -136,16 +136,16 @@ enum DeveloperTest {
         } else if let count = raw[SMCKey.fanCount], count == 1 || count == 2 {
             let modes = (0..<Int(count)).map { index -> String in
                 let standard = index == 0 ? SMCKey.fanMode0 : SMCKey.fanMode1
-                let alternative = index == 0 ? "F0md" : "F1md"
-                // Only the existing mode keys have known semantics. Never infer
-                // control state from a similarly spelled key or a target RPM.
-                switch raw[standard] {
+                let alternative = index == 0 ? SMCKey.fanMode0Alt : SMCKey.fanMode1Alt
+                // M5 and later only have the lowercase key. Never infer
+                // control state from a target RPM.
+                switch raw[standard] ?? raw[alternative] {
                 case 0: return "Fan \(index) Auto"
                 case 1: return "Fan \(index) Manual"
-                case 3 where raw[SMCKey.ftst] == 0 && M5ProGPUReader.machineModel() == "Mac16,8":
+                case 3:
                     return "Fan \(index) System (3)"
                 case .some: return "Fan \(index) unknown mode"
-                case nil: return raw[alternative] == nil ? "Fan \(index) unavailable" : "Fan \(index) only \(alternative) readable"
+                case nil: return "Fan \(index) unavailable"
                 }
             }
             detail = "Mode readings · " + modes.joined(separator: ", ")
@@ -155,7 +155,7 @@ enum DeveloperTest {
         let summary = "\(helperStatus) · \(detail)"
         var lines = [
             "Chill \(version) (\(build)) developer test • \(date.string(from: Date()))",
-            "Model \(M5ProGPUReader.machineModel()) • \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "Model \(SupplementalGPUReader.machineModel()) • \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "Read-only. No fan commands sent.",
             "Write support and physical response untested.",
             "Profile \(context.profile) • Auto Boost \(context.boost) • \(context.controlStatus)",
@@ -168,6 +168,9 @@ enum DeveloperTest {
         }
         if helper?[ChillConstants.helperResetPending] == 1 {
             lines.append("Manual commands blocked • helper awaiting Auto reset")
+        }
+        if let code = helper?[ChillConstants.helperLastFailure], let failure = FanFailure(rawValue: Int(code)) {
+            lines.append("Last fan failure • \(failure.description)")
         }
         if let failure = context.lastBoostFailure {
             lines.append("Last boost stop \(date.string(from: failure.date)) • \(failure.reason)")

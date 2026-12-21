@@ -307,7 +307,7 @@ final class SensorManager {
             }
             // Supplemental telemetry must never turn an otherwise empty
             // control poll into a successful reading or affect fan count.
-            let hasStandardReadings = readings.keys.contains { !M5ProGPUReader.candidates.contains($0) }
+            let hasStandardReadings = readings.keys.contains { !SupplementalGPUReader.candidates.contains($0) }
             if self.popupVisible {
                 for key in [SMCKey.cpuComplex, SMCKey.gpuDie, SMCKey.keyboardTemp, SMCKey.batteryTemp] {
                     self.popupTemps[key] = self.acceptedTemperature(readings[key], current: self.popupTemps[key] ?? 0)

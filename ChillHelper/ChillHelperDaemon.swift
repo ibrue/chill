@@ -12,8 +12,9 @@ import Security
 /// maintain timer actually fires (a run-loop Timer started from an XPC delivery
 /// thread would not).
 ///
-/// Never maintain Ftst in Auto. On Mac16,8 a manual request can also have
-/// one bounded, cancellable handoff before either fan is put in manual.
+/// Never maintain Ftst in Auto. Every manual command runs as one bounded,
+/// cancellable takeover that retries until the mode and target read back.
+/// Fan keys and the need for an unlock are probed, never inferred from the model.
 class ChillHelperDaemon: NSObject {
     private static let logger = Logger(subsystem: ChillConstants.helperBundleID, category: "Daemon")
     private let smc: SMCBridgeHelper
@@ -30,26 +31,26 @@ class ChillHelperDaemon: NSObject {
     private var availableCPUCoreSensors: [String]?
     private var cpuCoreMissCount = 0
     private var nextCPUDiscovery = Date.distantPast
-    private var gpuMonitor: M5ProGPUReader
-    private let verifyFanCommands: Bool
-    private let usesSystemMode: Bool
+    private var gpuMonitor: SupplementalGPUReader
+    private let cpuCandidates: [String]
     private var awaitingAutoReset = false
+    private var lastFailure: FanFailure?
 
-    private struct ManualRequest {
-        let index: Int
-        let target: Float
-        let reply: (Bool) -> Void
-    }
-    private struct Handoff {
+    private struct Takeover {
         let id = UUID()
         let deadline: ContinuousClock.Instant
-        var requests: [ManualRequest]
+        var targets: [Int: Float] = [:]
+        /// Set when a target is first written. Cleared if the mode is lost.
+        var targetDeadlines: [Int: ContinuousClock.Instant] = [:]
+        var replies: [(Bool) -> Void] = []
     }
-    private var handoff: Handoff?
+    private var takeover: Takeover?
     private let handoffTimeout: Duration
+    private let targetTimeout: Duration
 
     private var maintainTimer: DispatchSourceTimer?
     private var maintainTicks = 0
+    private var holdsUnlock = false
     private var reclaimLogged: Set<Int> = []
     private var connectedClients: Set<UUID> = []
     private var terminationSources: [DispatchSourceSignal] = []
@@ -59,15 +60,17 @@ class ChillHelperDaemon: NSObject {
     private var shouldHoldUnlock: Bool { needsControl }
 
     override convenience init() {
-        self.init(smc: SMCBridgeHelper(), model: M5ProGPUReader.machineModel())
+        self.init(smc: SMCBridgeHelper(), model: SupplementalGPUReader.machineModel())
     }
 
-    init(smc: SMCBridgeHelper, model: String = "", handoffTimeout: Duration = .seconds(5)) {
+    init(smc: SMCBridgeHelper, model: String = "",
+         handoffTimeout: Duration = ChillConstants.fanHandoffTimeout,
+         targetTimeout: Duration = ChillConstants.fanTargetTimeout) {
         self.smc = smc
-        gpuMonitor = M5ProGPUReader(model: model)
-        usesSystemMode = model == "Mac16,8"
-        verifyFanCommands = usesSystemMode || model == "Mac17,9" || model == "Mac17,8"
-        self.handoffTimeout = min(handoffTimeout, .seconds(5))
+        gpuMonitor = SupplementalGPUReader(model: model)
+        cpuCandidates = SMCKey.cpuCoreSensors(model: model)
+        self.handoffTimeout = handoffTimeout
+        self.targetTimeout = targetTimeout
         super.init()
     }
 
@@ -97,9 +100,7 @@ class ChillHelperDaemon: NSObject {
             let source = DispatchSource.makeSignalSource(signal: sig, queue: controlQueue)
             source.setEventHandler { [weak self] in
                 Self.logger.info("Caught termination signal; restoring automatic fan control")
-                if let self {
-                    _ = self.usesSystemMode ? self.returnToAuto() : self.smc.setAutoMode()
-                }
+                _ = self?.returnToAuto()
                 exit(0)
             }
             source.resume()
@@ -123,23 +124,15 @@ class ChillHelperDaemon: NSObject {
         controlQueue.async {
             guard self.connectedClients.remove(clientID) != nil else { return }
             Self.logger.info("Client disconnected (active=\(self.connectedClients.count))")
-            if self.handoff != nil {
-                _ = self.stopHandoff()
-                self.awaitingAutoReset = true
+            if self.takeover != nil {
+                self.abandonTakeover(.cancelled)
                 return
             }
             guard self.connectedClients.isEmpty else { return }
             if self.needsControl {
                 Self.logger.info("No clients remain; returning fans to auto")
             }
-            if self.usesSystemMode {
-                _ = self.returnToAuto()
-            } else {
-                self.currentFan0Mode = false
-                self.currentFan1Mode = false
-                _ = self.smc.setAutoMode()
-                self.stopMaintainLoop()
-            }
+            _ = self.returnToAuto()
         }
     }
 
@@ -163,9 +156,8 @@ class ChillHelperDaemon: NSObject {
 
     private func systemPowerStateChanged() {
         controlQueue.async {
-            if self.handoff != nil {
-                _ = self.stopHandoff()
-                self.awaitingAutoReset = true
+            if self.takeover != nil {
+                self.abandonTakeover(.cancelled)
                 return
             }
             guard self.shouldHoldUnlock else { return }
@@ -173,7 +165,8 @@ class ChillHelperDaemon: NSObject {
             self.stopMaintainLoop()
             self.controlQueue.asyncAfter(deadline: .now() + 2.0) {
                 guard self.shouldHoldUnlock else { return }
-                guard self.smc.unlock() else { return }
+                // The maintain loop keeps retrying whatever fails here.
+                if self.smc.needsUnlock { self.smc.unlock() }
                 self.reapplyCurrentManualState()
                 self.startMaintainLoop()
             }
@@ -189,6 +182,7 @@ class ChillHelperDaemon: NSObject {
         timer.setEventHandler { [weak self] in self?.maintain() }
         timer.resume()
         maintainTimer = timer
+        holdsUnlock = smc.needsUnlock
     }
 
     private func stopMaintainLoop() {
@@ -201,7 +195,7 @@ class ChillHelperDaemon: NSObject {
             stopMaintainLoop()
             return
         }
-        if case .recovered = smc.maintainUnlock() {
+        if holdsUnlock, case .recovered = smc.maintainUnlock() {
             // A failed Ftst window may let thermalmonitord reclaim fan state.
             // Reapply once when the unlock recovers, not on every 150ms tick.
             reapplyCurrentManualState()
@@ -211,7 +205,7 @@ class ChillHelperDaemon: NSObject {
         // reads 1 (seen after power-state changes on macOS 27). Verify the
         // mode readback about once a second and reapply if it drifted.
         maintainTicks += 1
-        if maintainTicks % 7 == 0 {
+        if maintainTicks % 7 == 0, takeover == nil {
             verifyManualState()
         }
     }
@@ -241,124 +235,89 @@ class ChillHelperDaemon: NSObject {
 
     // MARK: - Fan Control Methods (XPC entry points, serialized on controlQueue)
 
-    /// A fresh, complete system-owned reading needs no reset. On Mac16,8
-    /// attempting to write 0 over system mode 3 returns SMC 130 and used to
-    /// latch every subsequent profile request out at daemon startup.
+    /// Fans already under system control need no reset. On M4, writing 0 over
+    /// system mode 3 returns SMC 130.
     private func returnToAuto() -> Bool {
-        if handoff != nil {
-            let released = stopHandoff()
-            awaitingAutoReset = !released
-            return released
-        }
-        let alreadyAutomatic = verifyFanCommands && !needsControl
-            && (usesSystemMode || !awaitingAutoReset) && confirmedAutoState
+        let alreadyAutomatic = takeover == nil && !needsControl && !awaitingAutoReset && smc.isAutomatic
+        finishTakeover(false)
         currentFan0Mode = false
         currentFan1Mode = false
         stopMaintainLoop()
-        let ok = alreadyAutomatic || (smc.setAutoMode() && confirmedAutoState)
+        let ok = alreadyAutomatic || smc.setAutoMode()
         awaitingAutoReset = !ok
         return ok
     }
 
-    private var confirmedAutoState: Bool {
-        guard verifyFanCommands else { return true }
-        return automaticModes != nil && smc.readUInt8(key: SMCKey.ftst) == 0
+    private func finishTakeover(_ accepted: Bool) {
+        guard let pending = takeover else { return }
+        takeover = nil
+        for reply in pending.replies { reply(accepted) }
     }
 
-    /// Mode 3 is a read-only observation on this M4 Pro. Unknown modes,
-    /// missing registers and manual overrides never qualify as Auto.
-    private var automaticModes: (UInt8, UInt8)? {
-        guard smc.readUInt8(key: SMCKey.fanCount) == 2,
-              let a = smc.readUInt8(key: SMCKey.fanMode0), a == 0 || (usesSystemMode && a == 3),
-              let b = smc.readUInt8(key: SMCKey.fanMode1), b == 0 || (usesSystemMode && b == 3)
-        else { return nil }
-        return (a, b)
-    }
-
-    /// Only the existing unlock has been attempted at this point. Release it
-    /// immediately and verify both modes. Fall back to full recovery if needed.
-    private func stopHandoff() -> Bool {
-        guard let pending = handoff else { return false }
-        handoff = nil
-        let released = smc.releaseControl() && confirmedAutoState
-        let ok = released || (smc.setAutoMode() && confirmedAutoState)
-        for request in pending.requests { request.reply(false) }
-        return ok
-    }
-
-    /// Wait for macOS to yield both modes before writing either fan. No
-    /// repeated unlocks, no mode writes while protected, no blocking XPC,
-    /// sensor reads or Auto. Finish before the app's six-second deadline.
-    private func pollHandoff(_ id: UUID) {
-        guard let pending = handoff, pending.id == id else { return }
-        guard ContinuousClock.now < pending.deadline,
-              smc.readUInt8(key: SMCKey.ftst) == 1, let modes = automaticModes else {
-            Self.logger.error("Fan handoff expired or lost a required reading")
-            _ = stopHandoff()
-            awaitingAutoReset = true
-            return
-        }
-        guard modes == (0, 0) else {
-            controlQueue.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
-                self?.pollHandoff(id)
-            }
-            return
-        }
-        handoff = nil
-        for request in pending.requests {
-            if awaitingAutoReset { request.reply(false); continue }
-            applyManual(request)
-        }
-    }
-
-    /// Check the target register. Physical fan speed lags the command.
-    private func confirmedManualMode(index: Int, target: Float) -> Bool {
-        guard verifyFanCommands else { return true }
-        let key = index == 0 ? SMCKey.fanTarget0 : SMCKey.fanTarget1
-        guard (!usesSystemMode || smc.readUInt8(key: SMCKey.ftst) == 1),
-              smc.isManual(fanIndex: index) == true,
-              let saved = smc.readFloat(key: key), abs(saved - target) < 1 else {
-            Self.logger.error("Fan \(index) manual mode or target readback did not match")
-            return false
-        }
-        return true
-    }
-
-    private func restoreAfterFailure() {
-        // Commands for both fans may already be queued. A successful recovery
-        // must not allow the next queued command to take one fan back over.
-        awaitingAutoReset = true
+    /// Commands for both fans may already be queued. Keep refusing them until
+    /// the client asks for Auto, so a failure can't leave one fan manual.
+    private func abandonTakeover(_ reason: FanFailure) {
+        lastFailure = reason
+        Self.logger.error("Manual fan control stopped: \(reason.description, privacy: .public)")
+        let pending = takeover
+        takeover = nil
         currentFan0Mode = false
         currentFan1Mode = false
         stopMaintainLoop()
-        if !smc.setAutoMode() || !confirmedAutoState {
+        if !smc.setAutoMode() {
             Self.logger.error("Auto recovery after a rejected fan request is unconfirmed")
+        }
+        awaitingAutoReset = true
+        for reply in pending?.replies ?? [] { reply(false) }
+    }
+
+    /// Retry manual mode until macOS yields, then confirm each target. Writes
+    /// during the wait are rejected harmlessly. Never blocks the queue, so
+    /// sensor reads and Auto requests still get through.
+    private func pollTakeover(_ id: UUID) {
+        guard var pending = takeover, pending.id == id else { return }
+        let now = ContinuousClock.now
+        if smc.needsUnlock, !smc.isUnlocked { _ = smc.maintainUnlock() }
+        var waiting = false
+        for (index, target) in pending.targets.sorted(by: { $0.key < $1.key }) {
+            if smc.isManual(fanIndex: index) != true { smc.claim(fanIndex: index) }
+            guard smc.isManual(fanIndex: index) == true else {
+                guard now < pending.deadline else { abandonTakeover(.modeRejected); return }
+                pending.targetDeadlines[index] = nil
+                waiting = true
+                continue
+            }
+            // Always write a new target once, even if the old one is close.
+            let limit = pending.targetDeadlines[index]
+            if limit != nil, smc.targetMatches(fanIndex: index, targetRPM: target) { continue }
+            let accepted = smc.writeTarget(fanIndex: index, targetRPM: target)
+            pending.targetDeadlines[index] = limit ?? now + targetTimeout
+            if accepted, smc.targetMatches(fanIndex: index, targetRPM: target) { continue }
+            guard now < limit ?? .now + targetTimeout else { abandonTakeover(.targetRejected); return }
+            waiting = true
+        }
+        guard waiting else {
+            let takingControl = !needsControl
+            for (index, target) in pending.targets { recordManual(index, target) }
+            if takingControl { startMaintainLoop() }
+            lastFailure = nil
+            finishTakeover(true)
+            return
+        }
+        takeover = pending
+        controlQueue.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
+            self?.pollTakeover(id)
         }
     }
 
-    /// The existing unlock has succeeded. A failed sibling always cancels
-    /// the batch before another target can be sent.
-    private func applyManual(_ request: ManualRequest) {
-        let index = request.index
-        let alreadyManual = index == 0 ? currentFan0Mode : currentFan1Mode
-        let success = alreadyManual && smc.isManual(fanIndex: index) != false
-            ? smc.updateTarget(fanIndex: index, targetRPM: request.target)
-            : smc.setManualMode(fanIndex: index, targetRPM: request.target)
-        guard success && confirmedManualMode(index: index, target: request.target) else {
-            restoreAfterFailure()
-            request.reply(false)
-            return
-        }
-        let takingControl = !needsControl
+    private func recordManual(_ index: Int, _ target: Float) {
         if index == 0 {
             currentFan0Mode = true
-            currentFan0Target = request.target
+            currentFan0Target = target
         } else {
             currentFan1Mode = true
-            currentFan1Target = request.target
+            currentFan1Target = target
         }
-        if takingControl { startMaintainLoop() }
-        request.reply(true)
     }
 
     func setFanMode(manual: Bool, fanIndex: Int, targetRPM: Float, reply: @escaping (Bool) -> Void) {
@@ -367,85 +326,70 @@ class ChillHelperDaemon: NSObject {
                 reply(false)
                 return
             }
-
             if manual {
-                guard !self.awaitingAutoReset, targetRPM.isFinite, targetRPM > 0 else {
-                    reply(false)
-                    return
-                }
-                let request = ManualRequest(index: fanIndex, target: targetRPM, reply: reply)
-                if let pending = self.handoff {
-                    // A two-fan batch and at most one emergency escalation.
-                    // Additional requests cannot extend the deadline.
-                    guard pending.requests.count < 4 else {
-                        _ = self.stopHandoff()
-                        self.awaitingAutoReset = true
-                        reply(false)
-                        return
-                    }
-                    self.handoff?.requests.append(request)
-                    return
-                }
-                let alreadyManual = fanIndex == 0 ? self.currentFan0Mode : self.currentFan1Mode
-                let currentTarget = fanIndex == 0 ? self.currentFan0Target : self.currentFan1Target
-
-                // Repeated sub-RPM requests are observational noise and require
-                // no XPC-to-SMC work at all.
-                if alreadyManual && abs(currentTarget - targetRPM) < 1
-                    && self.smc.isManual(fanIndex: fanIndex) != false {
-                    let confirmed = self.confirmedManualMode(index: fanIndex, target: currentTarget)
-                    if !confirmed { self.restoreAfterFailure() }
-                    reply(confirmed)
-                    return
-                }
-
-                let takingControl = !self.needsControl
-                // Unknown modes and alternate spellings stay probe-only.
-                if takingControl && !self.confirmedAutoState {
-                    self.awaitingAutoReset = true
-                    Self.logger.error("Fan mode or unlock state unavailable or not automatic")
-                    reply(false)
-                    return
-                }
-                if takingControl && !self.smc.unlock() {
-                    self.awaitingAutoReset = true
-                    // A truncated reply can leave the actual unlock state uncertain.
-                    _ = self.smc.releaseControl()
-                    reply(false)
-                    return
-                }
-
-                if takingControl && self.usesSystemMode {
-                    let pending = Handoff(deadline: .now + self.handoffTimeout, requests: [request])
-                    self.handoff = pending
-                    self.pollHandoff(pending.id)
-                } else {
-                    self.applyManual(request)
-                }
+                self.requestManual(fanIndex, targetRPM, reply)
                 return
             }
 
             // Switching this fan back to auto.
-            if self.handoff != nil {
+            let otherIsManual = fanIndex == 0 ? self.currentFan1Mode : self.currentFan0Mode
+            guard self.takeover == nil, otherIsManual else {
                 reply(self.returnToAuto())
                 return
             }
-            if fanIndex == 0 { self.currentFan0Mode = false }
-            if fanIndex == 1 { self.currentFan1Mode = false }
-
-            let success: Bool
-            if self.needsControl {
-                // Another fan is still manual, so Ftst stays held by the loop;
-                // just drop this one fan to auto.
-                success = self.smc.setAutoMode(fanIndex: fanIndex)
-            } else {
-                // Last override gone: full robust restore (ensures Ftst=1 before
-                // the F*Md=0 writes, then releases Ftst) and stop the loop.
-                success = self.smc.setAutoMode()
-                self.stopMaintainLoop()
-            }
-            reply(success)
+            // Another fan is still manual, so Ftst stays held by the loop;
+            // just drop this one fan to auto.
+            if fanIndex == 0 { self.currentFan0Mode = false } else { self.currentFan1Mode = false }
+            reply(self.smc.setAutoMode(fanIndex: fanIndex))
         }
+    }
+
+    private func requestManual(_ index: Int, _ requested: Float, _ reply: @escaping (Bool) -> Void) {
+        guard !awaitingAutoReset, requested.isFinite, requested > 0 else {
+            reply(false)
+            return
+        }
+        let target = smc.clamp(requested, fanIndex: index)
+        if let pending = takeover {
+            // A two-fan batch and at most one emergency escalation. A new
+            // target replaces the old one but cannot extend the deadline.
+            guard pending.replies.count < 4, index < smc.fanCount ?? 2 else {
+                abandonTakeover(.cancelled)
+                reply(false)
+                return
+            }
+            takeover?.targets[index] = target
+            takeover?.targetDeadlines[index] = nil
+            takeover?.replies.append(reply)
+            return
+        }
+
+        // Repeated sub-RPM requests are observational noise and require no write.
+        let alreadyManual = index == 0 ? currentFan0Mode : currentFan1Mode
+        let currentTarget = index == 0 ? currentFan0Target : currentFan1Target
+        if alreadyManual, abs(currentTarget - target) < 1, smc.isManual(fanIndex: index) == true {
+            reply(true)
+            return
+        }
+
+        if !needsControl {
+            // Another fan tool or an unknown mode. Never take over silently.
+            guard smc.isAutomatic, let count = smc.fanCount, index < count else {
+                awaitingAutoReset = true
+                lastFailure = .notAutomatic
+                Self.logger.error("Fan mode or unlock state unavailable or not automatic")
+                reply(false)
+                return
+            }
+            if smc.needsUnlock, !smc.unlock() {
+                abandonTakeover(.unlockRejected)
+                reply(false)
+                return
+            }
+        }
+        let pending = Takeover(deadline: .now + handoffTimeout, targets: [index: target], replies: [reply])
+        takeover = pending
+        pollTakeover(pending.id)
     }
 
     func setAutoMode(reply: @escaping (Bool) -> Void) {
@@ -489,9 +433,10 @@ class ChillHelperDaemon: NSObject {
             }
             // Preserve empty and supplemental-only replies even for older
             // clients. Neither diagnostic flag grants access to fan control.
-            if readings.keys.contains(where: { !M5ProGPUReader.candidates.contains($0) }) {
+            if readings.keys.contains(where: { !SupplementalGPUReader.candidates.contains($0) }) {
                 readings[ChillConstants.helperRoot] = geteuid() == 0 ? 1 : 0
                 readings[ChillConstants.helperResetPending] = self.awaitingAutoReset ? 1 : 0
+                readings[ChillConstants.helperLastFailure] = self.lastFailure.map { Float($0.rawValue) }
             }
             reply(readings)
         }
@@ -539,7 +484,7 @@ class ChillHelperDaemon: NSObject {
         if let availableCPUCoreSensors {
             candidates = availableCPUCoreSensors
         } else if Date() >= nextCPUDiscovery {
-            candidates = SMCKey.cpuCoreSensors
+            candidates = cpuCandidates
         } else {
             candidates = []
         }

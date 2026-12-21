@@ -106,7 +106,7 @@ struct PowerFlowView: View {
         }
         text += "\(chipOnly ? "Chip" : "Mac") \(powerNumber(total)) W."
         if let split {
-            text += snapshot != nil ? " Battery snapshot." : " Live estimate."
+            text += snapshot != nil ? " Battery reading." : " Live estimate."
             if let cpu = split.cpu { text += " CPU \(powerNumber(cpu)) W." }
             if let gpu = split.gpu { text += " GPU \(powerNumber(gpu)) W." }
             text += " Other \(powerNumber(split.other)) W includes all remaining loads."
@@ -269,7 +269,7 @@ private struct PowerFork: Shape {
 }
 
 struct PowerPanel<Actions: View>: View {
-    enum Page { case flow, details, snapshot }
+    enum Page { case flow, details }
     let sample: PowerSample?
     let estimate: Float?
     let source: AdaptiveDetector.Source
@@ -279,23 +279,22 @@ struct PowerPanel<Actions: View>: View {
 
     var body: some View {
         // Power revisions drive the half-second updates. Also expire stale
-        // readings and age the snapshot independently if polling stops.
+        // readings and age the battery reading independently if polling stops.
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             panel(at: Date())
         }
     }
 
     private func panel(at date: Date) -> some View {
-        let live = page == .snapshot ? nil : sample?.liveReading(at: date)
+        let live = sample?.liveReading(at: date)
         return VStack(spacing: 8) {
             HStack(spacing: 6) {
                 tab("Power flow", .flow)
                 tab("Details", .details)
-                tab("Snapshot", .snapshot)
                 Spacer(minLength: 0)
                 if let live {
                     Text(live.chipOnly ? "Chip" : "Live")
-                        .help("The latest power interval. Open Snapshot for charger and battery watts.")
+                        .help("The latest power interval")
                 } else if let updated = flow?.updatedAt {
                     let age = max(0, Int(date.timeIntervalSince(updated)))
                     Text("\(age)s ago").help("Age of the battery reading from macOS")
@@ -343,7 +342,7 @@ struct PowerPanel<Actions: View>: View {
         } else if page == .flow, let estimate, estimate.isFinite, estimate > 0 {
             PowerFlowView(total: Double(estimate), split: nil, snapshot: nil, source: source)
         } else {
-            Text(page == .snapshot ? "Waiting for a battery snapshot" : "Power readings unavailable")
+            Text("Power readings unavailable")
                 .font(Brand.labelFont)
                 .foregroundStyle(.secondary)
         }

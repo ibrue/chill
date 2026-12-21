@@ -889,6 +889,10 @@ struct AdaptiveTests {
         manualEngine.switchProfile(.maximum)
         manual.replies.removeFirst()(true)
         RunLoop.main.run(until: Date().addingTimeInterval(6.5))
+        // An established boost gets six seconds. A first command gets 14.
+        precondition(appliers[0].1.boost == .failed && appliers[1].1.boost == .starting)
+        precondition(manualEngine.activeProfile == .maximum)
+        RunLoop.main.run(until: Date().addingTimeInterval(8))
         precondition(manualEngine.activeProfile == .auto && manual.releases == 2)
         precondition(manualEngine.manualFailure?.contains("timed out") == true)
         manual.replies.removeFirst()(true)

@@ -29,8 +29,8 @@ See temperatures, fan speeds and power use from the menu bar. Leave cooling on m
 ## Requirements
 
 - macOS 14.0 or later
-- Apple Silicon Mac (M1–M4). Fanless Macs can use monitoring.
-- M5 Pro monitoring is experimental. Physical fan control remains unverified on Mac17,9 and Mac17,8. Keep **Stock** selected if control is unconfirmed.
+- Apple Silicon Mac (M1–M6). Fanless Macs can use monitoring.
+- Fan control on M5 and M6 is new and has been tested with simulated registers only. Keep **Stock** selected if control is unconfirmed.
 
 ## Install
 
@@ -62,7 +62,7 @@ Starting in 1.0.4, automatic checks and downloads are on by default. Existing pr
 
 Chill shows CPU temperature by default unless you already saved a display preference. Missing values appear as a dash. A stopped fan reads 0 RPM.
 
-Chill refreshes temperatures, fan speeds, power flow and the menu-bar readout every half second while the popup is open. Closing the popup returns monitoring to every two seconds, even with Settings open. macOS can refresh battery measurements less often. The live estimate can change between battery updates. Snapshot shows the age of the macOS reading when available. Fan control, Adaptive and history keep their two-second schedule.
+Chill refreshes temperatures, fan speeds, power flow and the menu-bar readout every half second while the popup is open. Closing the popup returns monitoring to every two seconds, even with Settings open. macOS can refresh battery measurements less often. The live estimate can change between battery updates. Fan control, Adaptive and history keep their two-second schedule.
 
 Click Chill for Stock, Adaptive, Performance and Max. Use the **Fan profile** menu below the graph for Chill 4°, Chill 8°, custom curves and **Return to Stock**. Stock keeps the original Auto profile ID. Selecting Stock or Adaptive directly pauses enabled app rules until you choose **Resume rules**, even across relaunches. A rule that selects either profile still ends normally when you leave that app.
 
@@ -74,21 +74,21 @@ Chill ignores small fluctuations and waits six seconds for lower demand before e
 
 Chill remembers your **Auto Boost** choice when you select Adaptive again, including after a relaunch. Leaving Adaptive, sleeping or quitting ends the current boost. Launching Chill, waking the Mac and triggering an app rule never arm boost on their own. When you select Adaptive, Chill waits for fresh readings and confirmed Auto before taking control. A boost failure clears the saved choice.
 
-Boost requires acknowledged Auto, a valid CPU temperature, a reported fan count of one or two, and current speed and maximum readings for every fan. If a required reading disappears during boost, the fan limits change, a command fails or the helper times out after six seconds, Chill requests Auto and disables boost. Check **Settings → Diagnostics** if Auto is unconfirmed. Power readings never trigger boost, and boost leaves macOS energy settings alone.
+Boost requires acknowledged Auto, a valid CPU temperature, a reported fan count of one or two, and current speed and maximum readings for every fan. If a required reading disappears during boost, the fan limits change, a command fails or the helper times out, Chill requests Auto and disables boost. Check **Settings → Diagnostics** if Auto is unconfirmed. Power readings never trigger boost, and boost leaves macOS energy settings alone.
 
-**Settings → Diagnostics** shows the last Auto Boost failure and time for the current session. **History → Copy diagnostics** includes that reason. A rejected manual command or a missing reply after six seconds returns Chill to Stock, which pauses enabled app rules and requests Auto. Check the separate Auto acknowledgement before assuming control has returned to macOS.
+**Settings → Diagnostics** shows the last Auto Boost failure and time for the current session. **History → Copy diagnostics** includes that reason. A rejected manual command or a missing reply returns Chill to Stock, which pauses enabled app rules and requests Auto. Check the separate Auto acknowledgement before assuming control has returned to macOS.
 
-On Mac16,8, Chill recognizes [system mode 3](https://github.com/agoodkind/macos-smc-fan/blob/main/docs/research.md#fan-modes) alongside Auto mode 0. It needs a two-fan count, both modes under system control and a clear unlock flag to acknowledge an idle system without a reset. For a manual request the helper waits up to five seconds after unlock for both modes to reach 0. It checks for manual mode and a matching target before acknowledging each command. Cancellation, timeout, disconnect or invalid readings during the wait trigger release and verification. Mode 3 is never written. This handoff has been tested with simulated registers only.
+Chill detects how each Mac exposes its fans instead of relying on a model list. On M3 and M4, macOS holds the fans in [system mode 3](https://github.com/agoodkind/macos-smc-fan/blob/main/docs/research.md#fan-modes) and gives them up only some time after the unlock flag is set. An [M4 Pro can take 6 to 8 seconds](https://github.com/adriangalilea/chill#the-smc-writer), so the first switch to a manual profile shows **Requesting control…** while the helper retries for up to ten seconds. Later changes are immediate. The helper then waits up to two seconds for each target to read back. Cancellation, timeout or disconnect releases the unlock and verifies Auto. The app allows 14 seconds for the first command and six for later ones.
 
-On M5 Pro, Chill checks both existing mode keys and the unlock flag before taking control. If both fans already report Auto and the flag is clear, initial confirmation needs no write. Manual requests require a matching mode and target readback. These checks are experimental. Physical fan control on M5 Pro remains unverified.
+M5 and M6 Macs use a lowercase mode key (`F0md`) and need no unlock flag, so manual mode is written directly. Chill takes control only if every fan reports mode 0 or 3 and the unlock flag, where present, is clear. Otherwise another fan tool may be in charge. Every command still requires a matching mode and target readback.
 
 ### One-click Developer Test
 
 If a Mac shows readings but control is unavailable, leave it on Stock. Open **Settings → Diagnostics → Developer Test** and click **Run & Copy Report**. Expand the result to review it, then paste it into your support message. No Terminal or administrator access is needed. If you copy something else during the test, Chill preserves it and opens the report for manual copying.
 
-The test reads the helper and AppleSMC independently. Starting in 1.0.11, the report shows whether the responding helper is running as root and flags a pending Auto reset. An older helper or missing readings can leave privileges unknown. Even a root helper can receive a rejected command. It includes the Mac model, macOS and Chill versions, control status, any recorded boost stop, fan readings, temperatures and sensor errors. It excludes serial numbers, custom profile names and running apps. Chill copies the report locally and uploads nothing. A missing helper or direct read still produces a partial report.
+The test reads the helper and AppleSMC independently. Starting in 1.0.11, the report shows whether the responding helper is running as root and flags a pending Auto reset. From 1.0.12 it also gives the reason for the last fan failure. An older helper or missing readings can leave privileges unknown. Even a root helper can receive a rejected command. It includes the Mac model, macOS and Chill versions, control status, any recorded boost stop, fan readings, temperatures and sensor errors. It excludes serial numbers, custom profile names and running apps. Chill copies the report locally and uploads nothing. A missing helper or direct read still produces a partial report.
 
-The test sends no fan commands and leaves the current profile unchanged. Readable mode and target keys cannot confirm that a fan accepts commands or changes speed. Lowercase mode keys are checked for diagnostics only. The standalone read-only fallback from this checkout is `swift Scripts/monitor_probe.swift --fans-only` without sudo.
+The test sends no fan commands and leaves the current profile unchanged. Readable mode and target keys cannot confirm that a fan accepts commands or changes speed. The standalone read-only fallback from this checkout is `swift Scripts/monitor_probe.swift --fans-only` without sudo.
 
 Adaptive separately compares recent Mac power with a **10 W estimated light-use baseline**. Actual light-use power varies with the Mac and its settings. Chill learns from stable, cool periods lasting at least a minute and saves only a power value, CPU temperature and date locally for each of battery, charging and plugged-in use. It ignores saved baselines older than 30 days. Without battery telemetry, it uses a separate session baseline for the SMC estimate. Hover over the Adaptive status to see the comparison.
 
@@ -100,7 +100,7 @@ Leaving a manual profile requests macOS Auto through the existing helper. The st
 
 **Details** separates the graph’s **Other** branch into memory, the memory controller, Neural Engine, other chip activity, backlight and unattributed power where available. Other chip is the chip total minus the identified components. Unattributed includes unmetered loads and differences in sampling time. A dash means a reading was missing, stalled or inconsistent. The backlight estimate uses [PDBR](https://github.com/exelban/stats/blob/master/Modules/Sensors/values.swift) when it fits the available power.
 
-**Snapshot** shows the battery and charger split reported by macOS, which can keep the same values for about a minute. Chill only attaches a breakdown from an overlapping measurement interval. When live counters are unavailable, Power flow and Details can show this timestamped snapshot. The live and snapshot totals overlap. Do not add them together or add in the app estimates.
+When live counters are unavailable, Power flow and Details fall back to the latest battery reading from macOS and show its age. That reading can stay the same for about a minute.
 
 The additional live counters are enabled for the AppleT6041CLPC driver on macOS 27, tested on an M4 Pro. Chill uses the [macmon counter mappings](https://github.com/vladkens/macmon/blob/main/src/clpc.rs) through the optional IOReport library. These interfaces are undocumented and may change. Other drivers keep the named energy counters. Power attribution never changes fan targets or Adaptive decisions.
 
@@ -108,9 +108,9 @@ From this checkout, run `bash Scripts/power_probe.sh` in Terminal for ten second
 
 **Top Apps by CPU Power** ranks up to five apps by recent estimated CPU watts. The first estimate appears after two samples. Chill averages each app’s measured intervals over roughly two seconds, restarting after a gap. A newly launched app gets its own shorter window. A GPU render can show low CPU watts here while the Mac draws much more. Check **Power flow → GPU** for the Mac-wide estimate. Chill cannot reliably attribute those GPU watts to a single app. It combines instances with the same bundle ID and groups helpers by process ancestry or a matching enclosing app bundle. Other users' jobs, unreadable counters, unassigned processes, GPU and display power are excluded, so the list will rarely add up to total Mac power. Chill discards these samples when you collapse the section or close the popup. It does not read command-line arguments.
 
-### Experimental M5 Pro GPU monitoring
+### Experimental M5 Pro and M6 GPU monitoring
 
-On Mac17,9 and Mac17,8, Chill tries additional GPU keys only if both standard GPU readings are unavailable. These candidates are based on the [Stats M5 sensor list](https://github.com/exelban/stats/blob/master/Modules/Sensors/values.swift#L530-L537) and a [16-inch M5 Pro field report](https://github.com/ProducerGuy/ThermalForge/issues/23). The first valid reading is shown in the popup, Settings and history. Diagnostics identifies the supplemental sensor. Fan curves and Auto Boost never use these additional readings. A dash means no valid reading. Hardware confirmation is still needed.
+On Mac17,9, Mac17,8 and M6 Macs, Chill tries additional GPU keys only if both standard GPU readings are unavailable. These candidates are based on the [Stats M5 sensor list](https://github.com/exelban/stats/blob/master/Modules/Sensors/values.swift#L530-L537) and a [16-inch M5 Pro field report](https://github.com/ProducerGuy/ThermalForge/issues/23). The first valid reading is shown in the popup, Settings and history. Diagnostics identifies the supplemental sensor. Fan curves and Auto Boost never use these additional readings. A dash means no valid reading. Hardware confirmation is still needed.
 
 To collect a read-only report, leave Chill on **Stock** with **macOS Auto** confirmed. From this checkout run `swift Scripts/monitor_probe.swift --gpu-only` without sudo and share the complete output, including failed keys, along with the Mac model and macOS build. This command only queries GPU sensor metadata and readings.
 
@@ -201,7 +201,7 @@ Building locally requires Xcode and XcodeGen. Use the signed release for everyda
 ### SMC Details
 
 - **Ftst**: Unlock flag. Writing `Ftst=1` suppresses `thermalmonitord` control
-- **F0Md/F1Md**: Fan mode (0=auto, 1=manual, 3=system on Mac16,8)
+- **F0Md/F1Md** (**F0md/F1md** on M5 and M6): Fan mode (0=auto, 1=manual, 3=system)
 - **F0Tg/F1Tg**: Fan target RPM (IEEE 754 float, little-endian)
 - **F0Ac/F1Ac**: Fan actual RPM
 - **Ts0S**: Keyboard/palm rest temperature
@@ -227,7 +227,7 @@ In Settings > Profiles, click + to create a custom profile:
 
 - **Helper offline** — Check the installed build in **Settings → Diagnostics**. If the helper is missing or the report says it is running without root privileges, reinstall the signed package and approve the macOS installer prompt.
 - **Profiles revert to Stock** — Check the Auto acknowledgement. Leave Stock selected and [copy a Developer Test report](#one-click-developer-test). Include the full report even if some reads failed. A working RPM sensor alone cannot confirm write access.
-- **Missing or slow readings** — A dash indicates a missing reading. Check the age of **Snapshot** and compare **Power flow** for a live estimate when available.
+- **Missing or slow readings** — A dash indicates a missing reading. Check the age shown beside the **Power flow** tabs.
 
 ## License
 

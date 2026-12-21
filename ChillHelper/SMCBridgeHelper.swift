@@ -29,6 +29,11 @@ class SMCBridgeHelper {
     private let smc: SMCBridgeAccess
     private var unlockedLogged = false
     private var unlockFailureLogged = false
+    private var modeKeys: [Int: String] = [:]
+    private var hasFtst = false
+    /// Fans with an accepted manual write. The mode register can lag, so one
+    /// that still reads automatic must be written back too.
+    private var claimed: Set<Int> = []
 
     init(smc: SMCBridgeAccess = SMCBridge()) {
         self.smc = smc
@@ -111,77 +116,130 @@ class SMCBridgeHelper {
         return success
     }
 
+    // MARK: - Hardware Detection
+
+    /// Uppercase through M4, lowercase from M5. Probe instead of trusting a
+    /// model list. A failed probe is not cached, so it can recover.
+    func modeKey(_ fanIndex: Int) -> String? {
+        if let key = modeKeys[fanIndex] { return key }
+        let keys = fanIndex == 0 ? [SMCKey.fanMode0, SMCKey.fanMode0Alt] : [SMCKey.fanMode1, SMCKey.fanMode1Alt]
+        guard let key = keys.first(where: { smc.readUInt8(key: $0) != nil }) else { return nil }
+        modeKeys[fanIndex] = key
+        Self.logger.info("Fan \(fanIndex) mode key: \(key, privacy: .public)")
+        return key
+    }
+
+    /// Fans this helper can drive, or nil if the count is unreadable or zero.
+    var fanCount: Int? {
+        guard let count = smc.readUInt8(key: SMCKey.fanCount), count > 0 else { return nil }
+        return min(Int(count), 2)
+    }
+
+    private func readFtst() -> UInt8? {
+        let value = smc.readUInt8(key: SMCKey.ftst)
+        if value != nil { hasFtst = true }
+        return value
+    }
+
+    /// Macs with the lowercase key accept manual mode directly.
+    var needsUnlock: Bool {
+        guard modeKey(0) != SMCKey.fanMode0Alt else { return false }
+        return readFtst() != nil || hasFtst
+    }
+
+    var isUnlocked: Bool { readFtst() == 1 }
+
     // MARK: - Fan Control
 
-    /// Set a fan to manual mode with target RPM. Logs on each call (called
-    /// only on real state transitions, not from the maintain loop).
-    func setManualMode(fanIndex: Int, targetRPM: Float) -> Bool {
-        let modeKey = fanIndex == 0 ? SMCKey.fanMode0 : SMCKey.fanMode1
-        let targetKey = fanIndex == 0 ? SMCKey.fanTarget0 : SMCKey.fanTarget1
-
-        guard smc.writeUInt8(key: modeKey, value: 1) else {
-            Self.logger.error("Failed to set fan \(fanIndex) mode")
-            return false
-        }
-        guard smc.writeFloat(key: targetKey, value: targetRPM) else {
-            Self.logger.error("Failed to set fan \(fanIndex) target RPM")
-            return false
-        }
-        Self.logger.info("Fan \(fanIndex) entered manual mode")
-        return true
-    }
-
-    /// Update an already-manual fan without redundantly writing its mode key.
-    func updateTarget(fanIndex: Int, targetRPM: Float) -> Bool {
-        let targetKey = fanIndex == 0 ? SMCKey.fanTarget0 : SMCKey.fanTarget1
-        guard smc.writeFloat(key: targetKey, value: targetRPM) else {
-            Self.logger.error("Failed to update fan \(fanIndex) target RPM")
-            return false
-        }
-        return true
-    }
-
-    /// Re-apply manual fan target from the maintain loop. Silent on success.
-    func reapplyManual(fanIndex: Int, targetRPM: Float) -> Bool {
-        let modeKey = fanIndex == 0 ? SMCKey.fanMode0 : SMCKey.fanMode1
-        let targetKey = fanIndex == 0 ? SMCKey.fanTarget0 : SMCKey.fanTarget1
-        guard smc.writeUInt8(key: modeKey, value: 1) else { return false }
-        return smc.writeFloat(key: targetKey, value: targetRPM)
+    func mode(fanIndex: Int) -> UInt8? {
+        modeKey(fanIndex).flatMap { smc.readUInt8(key: $0) }
     }
 
     /// Whether the SMC currently reports this fan in manual mode. A write can
     /// return KERN_SUCCESS without sticking, and thermalmonitord can reclaim a
     /// fan at any time, so the readback is the only trustworthy signal.
     func isManual(fanIndex: Int) -> Bool? {
-        let modeKey = fanIndex == 0 ? SMCKey.fanMode0 : SMCKey.fanMode1
-        guard let mode = smc.readUInt8(key: modeKey), mode <= 1 else { return nil }
-        return mode == 1
+        mode(fanIndex: fanIndex).map { $0 == 1 }
+    }
+
+    /// Mode 0 is Auto and 3 is system managed. Unknown modes never qualify.
+    private func isAutomatic(fanIndex: Int) -> Bool {
+        let value = mode(fanIndex: fanIndex)
+        return value == 0 || value == 3
+    }
+
+    /// Every fan is system owned and the unlock flag, if this Mac has one, is clear.
+    var isAutomatic: Bool {
+        guard let count = fanCount, (0..<count).allSatisfy(isAutomatic(fanIndex:)) else { return false }
+        let ftst = readFtst()
+        return ftst == 0 || (ftst == nil && !hasFtst)
+    }
+
+    /// Ask for manual mode once. Rejections are normal until macOS yields.
+    @discardableResult
+    func claim(fanIndex: Int) -> Bool {
+        guard let key = modeKey(fanIndex), smc.writeUInt8(key: key, value: 1) else { return false }
+        claimed.insert(fanIndex)
+        return true
+    }
+
+    @discardableResult
+    func writeTarget(fanIndex: Int, targetRPM: Float) -> Bool {
+        smc.writeFloat(key: fanIndex == 0 ? SMCKey.fanTarget0 : SMCKey.fanTarget1, value: targetRPM)
+    }
+
+    func targetMatches(fanIndex: Int, targetRPM: Float) -> Bool {
+        guard let saved = smc.readFloat(key: fanIndex == 0 ? SMCKey.fanTarget0 : SMCKey.fanTarget1) else { return false }
+        return abs(saved - targetRPM) < 25
+    }
+
+    /// The firmware clamps to the reported range. Do the same first, so the
+    /// readback can match.
+    func clamp(_ target: Float, fanIndex: Int) -> Float {
+        let low = smc.readFloat(key: fanIndex == 0 ? SMCKey.fanMin0 : SMCKey.fanMin1) ?? 0
+        let high = smc.readFloat(key: fanIndex == 0 ? SMCKey.fanMax0 : SMCKey.fanMax1) ?? 0
+        guard low.isFinite, high.isFinite, low >= 0, high > low else { return target }
+        return min(max(target, low), high)
+    }
+
+    /// Re-apply manual fan target from the maintain loop. Silent on success.
+    @discardableResult
+    func reapplyManual(fanIndex: Int, targetRPM: Float) -> Bool {
+        claim(fanIndex: fanIndex) && writeTarget(fanIndex: fanIndex, targetRPM: targetRPM)
     }
 
     /// Return a single fan to auto mode.
     @discardableResult
     func setAutoMode(fanIndex: Int) -> Bool {
-        let modeKey = fanIndex == 0 ? SMCKey.fanMode0 : SMCKey.fanMode1
-        guard smc.writeUInt8(key: modeKey, value: 0) else {
+        guard let key = modeKey(fanIndex), smc.writeUInt8(key: key, value: 0) else {
             Self.logger.error("Failed to set fan \(fanIndex) to auto")
             return false
         }
+        claimed.remove(fanIndex)
         Self.logger.info("Fan \(fanIndex) returned to auto mode")
         return true
     }
 
-    /// Return both fans to auto and release the unlock flag.
-    /// Must unlock first because F*Md writes require Ftst=1.
+    /// Return every fan to auto and release the unlock flag, then wait for
+    /// the registers to agree. Clearing Ftst takes up to 0.4s to show on M4.
+    /// Success is the hardware state, never the write replies.
     @discardableResult
     func setAutoMode() -> Bool {
-        let unlocked = unlock()
-        let s0 = setAutoMode(fanIndex: 0)
-        let s1 = setAutoMode(fanIndex: 1)
-        // Attempt every recovery step even if an earlier one failed. A
-        // failed Ftst release must never be acknowledged as system Auto.
-        let released = releaseControl()
-        let single = smc.readUInt8(key: SMCKey.fanCount) == 1
-        return unlocked && s0 && (single || s1) && released
+        for index in 0..<(fanCount ?? 2) where claimed.contains(index) || !isAutomatic(fanIndex: index) {
+            if setAutoMode(fanIndex: index) || isAutomatic(fanIndex: index) { continue }
+            // Older Macs can refuse mode writes without the unlock.
+            if needsUnlock, unlock() { setAutoMode(fanIndex: index) }
+        }
+        // Attempt the release even if a mode write failed.
+        if readFtst() != 0, hasFtst { releaseControl() }
+        for attempt in 0..<30 {
+            if isAutomatic {
+                claimed.removeAll()
+                return true
+            }
+            if attempt < 29 { usleep(50_000) }
+        }
+        return false
     }
 
     // MARK: - Sensor Reads

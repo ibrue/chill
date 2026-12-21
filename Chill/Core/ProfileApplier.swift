@@ -180,7 +180,7 @@ final class ProfileApplier {
             profileEngine.updateBoost(.starting)
         }
 
-        // Only acknowledged batches can extend the six-second deadline.
+        // Only acknowledged batches can extend the deadline.
         if outstandingBoostCommands == 0 { refreshBoostDeadline() }
         let previous = boostRamp?.targets ?? []
         boostRamp?.advance(temperature: temperature, at: sampleDate)
@@ -200,6 +200,7 @@ final class ProfileApplier {
                 self.outstandingBoostCommands -= 1
                 if self.outstandingBoostCommands == 0, self.profileEngine.boost == .starting {
                     self.profileEngine.updateBoost(.active)
+                    self.refreshBoostDeadline()
                 }
             }
         }
@@ -216,7 +217,10 @@ final class ProfileApplier {
                           ? "Fan command timed out" : "Sensor poll timed out")
         }
         boostDeadline = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: task)
+        // The first command also waits for macOS to release the fans.
+        let limit = profileEngine.boost == .starting
+            ? ChillConstants.fanTakeoverDeadline : ChillConstants.fanCommandDeadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: task)
     }
 
     private func endBoost(_ state: ProfileEngine.BoostState, release: Bool = true, failure: String? = nil) {
@@ -255,7 +259,10 @@ final class ProfileApplier {
             self.profileEngine.rejectManualProfile(fan: nil)
         }
         manualDeadline = deadline
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: deadline)
+        // The first command also waits for macOS to release the fans.
+        let limit = lastSentTargets == nil
+            ? ChillConstants.fanTakeoverDeadline : ChillConstants.fanCommandDeadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: deadline)
 
         let completion: (Int, Bool) -> Void = { [weak self] fan, success in
             guard let self, self.profileGeneration == generation, self.commandInFlight else { return }

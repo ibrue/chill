@@ -76,6 +76,7 @@ class SMCBridge {
     private var keyInfoCache: [String: SMCKeyInfoData] = [:]
     private var loggedInfoFailures: Set<String> = []
     private var loggedReadFailures: Set<String> = []
+    private var loggedWriteFailures: Set<String> = []
 
     private static let kSMCHandleYPCEvent: UInt32 = 2
 
@@ -221,9 +222,13 @@ class SMCBridge {
 
             let kr = callSMC(&writeParam)
             guard Self.accepted(kr, writeParam) else {
-                Self.logger.error("SMC write rejected for \(key, privacy: .public). IOKit \(kr), SMC \(writeParam.result, privacy: .public)")
+                // A fan handoff retries rejected writes for several seconds.
+                if loggedWriteFailures.insert(key).inserted {
+                    Self.logger.error("SMC write rejected for \(key, privacy: .public). IOKit \(kr), SMC \(writeParam.result, privacy: .public)")
+                }
                 return false
             }
+            loggedWriteFailures.remove(key)
             return true
         }
     }
@@ -245,7 +250,8 @@ class SMCBridge {
     /// particular, a float can have a zero first byte without being Auto.
     static func validFanFormat(_ key: String, _ info: SMCKeyInfoData) -> Bool {
         switch key {
-        case SMCKey.fanCount, SMCKey.ftst, SMCKey.fanMode0, SMCKey.fanMode1:
+        case SMCKey.fanCount, SMCKey.ftst, SMCKey.fanMode0, SMCKey.fanMode1,
+             SMCKey.fanMode0Alt, SMCKey.fanMode1Alt:
             return info.dataSize == 1 && info.dataType == 0x75693820 // ui8
         case SMCKey.fanTarget0, SMCKey.fanTarget1, SMCKey.fanActual0, SMCKey.fanActual1,
              SMCKey.fanMax0, SMCKey.fanMax1, SMCKey.fanMin0, SMCKey.fanMin1:
@@ -257,7 +263,7 @@ class SMCBridge {
 
     func readFloat(key: String) -> Float? {
         guard let param = readSMC(key: key), Self.validFanFormat(key, param.keyInfo) else { return nil }
-        if M5ProGPUReader.candidates.contains(key) {
+        if SupplementalGPUReader.candidates.contains(key) {
             return Self.gpuTemperature(param)
         }
         let bytes = param.getBytesArray()

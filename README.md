@@ -55,6 +55,8 @@ Starting in 1.0.4, automatic checks and downloads are on by default. Existing pr
 
 Chill shows CPU temperature by default unless you already saved a display preference. Missing values appear as a dash. A stopped fan reads 0 RPM.
 
+Chill refreshes temperatures, fan speeds, power flow and the menu-bar readout every half second while the popup is open. Closing the popup returns monitoring to every two seconds, even with Settings open. macOS can refresh battery measurements less often. The graph shows the age of the latest battery snapshot when available. Fan control, Adaptive and history keep their two-second schedule.
+
 Click Chill for Stock, Adaptive, Performance and Max. Use the **Fan profile** menu below the graph for Chill 4°, Chill 8°, custom curves and **Return to Stock**. Stock keeps the original Auto profile ID. Selecting Stock or Adaptive directly pauses enabled app rules until you choose **Resume rules**, even across relaunches. A rule that selects either profile still ends normally when you leave that app.
 
 **Adaptive** starts on macOS Auto. It checks the latest CPU and GPU temperatures on each poll, even when power data is missing or slow to refresh. The popup flags heat at 95°C immediately or at 85°C across at least three polls spanning four seconds. These are Chill's response settings. The temperature tiles are smoothed, so a brief peak can trigger the indicator before it appears on a tile.

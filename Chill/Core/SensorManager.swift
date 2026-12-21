@@ -5,6 +5,38 @@ import OSLog
 extension Notification.Name {
     static let chillMonitorUnavailable = Notification.Name("com.chill.monitor-unavailable")
     static let chillSensorReadingsDidUpdate = Notification.Name("com.chill.sensor-readings-did-update")
+    static let chillDisplayReadingsDidUpdate = Notification.Name("com.chill.display-readings-did-update")
+}
+
+protocol SensorReadingProvider: AnyObject {
+    func readSensors(completion: @escaping ([String: Float]) -> Void)
+}
+
+extension FanController: SensorReadingProvider {}
+
+/// The two-second control deadline is independent of popup visibility.
+/// Insert display-only reads between deadlines without moving the next one.
+struct SensorCadence {
+    static let popup: TimeInterval = 0.5
+    static let background: TimeInterval = 2
+    private(set) var controlDue: TimeInterval
+
+    init(start: TimeInterval) { controlDue = start + Self.background }
+
+    func nextDelay(at now: TimeInterval, popupVisible: Bool) -> TimeInterval {
+        var delay = controlDue - now
+        if popupVisible {
+            while delay > Self.popup { delay -= Self.popup }
+        }
+        return max(0, delay)
+    }
+
+    mutating func takeControlPoll(at now: TimeInterval) -> Bool {
+        guard now >= controlDue else { return false }
+        controlDue += Self.background
+        if controlDue <= now { controlDue = now + Self.background }
+        return true
+    }
 }
 
 /// Manages real-time SMC sensor readings.
@@ -12,10 +44,15 @@ extension Notification.Name {
 /// Monitoring uses the helper's XPC connection.
 @Observable
 final class SensorManager {
+    private enum Poll { case control, display }
     private static let logger = Logger(subsystem: ChillConstants.appBundleID, category: "Sensors")
-    private weak var fanController: FanController?
-    private var timer: Timer?
-    @ObservationIgnored private var readInFlight = false
+    @ObservationIgnored private weak var fanController: SensorReadingProvider?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var cadence = SensorCadence(start: 0)
+    @ObservationIgnored private var popupVisible = false
+    @ObservationIgnored private var popupTemps: [String: Float] = [:]
+    @ObservationIgnored private var pendingControlRead = false
+    @ObservationIgnored private var readInFlight: Poll?
     @ObservationIgnored private var wakeGeneration: UInt64 = 0
     @ObservationIgnored private var lastSample: Date?
     @ObservationIgnored private var powerSource: () -> AdaptiveDetector.Source = { .unknown }
@@ -105,10 +142,14 @@ final class SensorManager {
 
     var monitor: MonitorSnapshot { observeRevision(); return snapshot }
     var isFanless: Bool { monitor.count == 0 }
-    var displayedCPU: Float { monitor.temperatures.contains(SMCKey.cpuComplex) ? cpuTemp : 0 }
-    var displayedGPU: Float { monitor.temperatures.contains(SMCKey.gpuDie) ? gpuTemp : 0 }
-    var displayedKeyboard: Float { monitor.temperatures.contains(SMCKey.keyboardTemp) ? keyboardTemp : 0 }
-    var displayedBattery: Float { monitor.temperatures.contains(SMCKey.batteryTemp) ? batteryTemp : 0 }
+    var displayedCPU: Float { displayedTemperature(SMCKey.cpuComplex, fallback: cpuTemp) }
+    var displayedGPU: Float { displayedTemperature(SMCKey.gpuDie, fallback: gpuTemp) }
+    var displayedKeyboard: Float { displayedTemperature(SMCKey.keyboardTemp, fallback: keyboardTemp) }
+    var displayedBattery: Float { displayedTemperature(SMCKey.batteryTemp, fallback: batteryTemp) }
+
+    private func displayedTemperature(_ key: String, fallback: Float) -> Float {
+        monitor.temperatures.contains(key) ? (popupTemps[key] ?? fallback) : 0
+    }
 
     // MARK: - Lifecycle
 
@@ -123,19 +164,31 @@ final class SensorManager {
 
     /// Inject the FanController used for XPC-mediated SMC reads.
     /// Must be called once at startup before polling produces values.
-    func attach(fanController: FanController, readFlow: @escaping () async -> PowerFlow?,
+    func attach(fanController: SensorReadingProvider, readFlow: @escaping () async -> PowerFlow?,
                 powerSource: @escaping () -> AdaptiveDetector.Source) {
         self.readFlow = readFlow
         self.powerSource = powerSource
         self.fanController = fanController
         if timer == nil {
-            startPolling()
+            cadence = SensorCadence(start: ProcessInfo.processInfo.systemUptime)
+            schedulePoll()
+            updateReadings(control: true)
         }
     }
 
     /// Keep control/monitoring data fresh at all times, but only invalidate the
     /// SwiftUI hierarchy while there are visible Chill pixels to redraw.
-    func setUIUpdatesEnabled(_ enabled: Bool) {
+    func setUIUpdatesEnabled(_ enabled: Bool, popupVisible: Bool = false) {
+        if self.popupVisible != popupVisible {
+            self.popupVisible = popupVisible
+            if popupVisible {
+                popupTemps = [SMCKey.cpuComplex: cpuTemp, SMCKey.gpuDie: gpuTemp,
+                              SMCKey.keyboardTemp: keyboardTemp, SMCKey.batteryTemp: batteryTemp]
+            } else {
+                popupTemps.removeAll()
+            }
+            if timer != nil { schedulePoll() }
+        }
         guard uiUpdatesEnabled != enabled else { return }
         uiUpdatesEnabled = enabled
         Self.logger.info("SwiftUI sensor updates \(enabled ? "enabled" : "disabled")")
@@ -147,12 +200,18 @@ final class SensorManager {
 
     // MARK: - Polling
 
-    private func startPolling() {
-        timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            self?.updateReadings()
+    private func schedulePoll() {
+        timer?.invalidate()
+        let delay = cadence.nextDelay(at: ProcessInfo.processInfo.systemUptime, popupVisible: popupVisible)
+        let next = Timer(fire: Date().addingTimeInterval(delay), interval: 0, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            let control = self.cadence.takeControlPoll(at: ProcessInfo.processInfo.systemUptime)
+            self.schedulePoll()
+            if control || self.popupVisible { self.updateReadings(control: control) }
         }
-        timer?.tolerance = 0.25
-        updateReadings()
+        next.tolerance = popupVisible ? 0.02 : 0.15
+        timer = next
+        RunLoop.main.add(next, forMode: .common)
     }
 
     private func stopPolling() {
@@ -173,9 +232,10 @@ final class SensorManager {
         }
     }
 
-    private func recordPower(_ flow: PowerFlow?, source: AdaptiveDetector.Source, at date: Date) {
+    private func recordPower(_ flow: PowerFlow?, source: AdaptiveDetector.Source, at date: Date,
+                             controlSample: MonitorSnapshot? = nil) {
         currentFlow = flow
-        detector.record(snapshot, source: source, at: date, flow: flow)
+        detector.record(controlSample ?? snapshot, source: source, at: date, flow: flow)
         if uiUpdatesEnabled { powerRevision &+= 1 }
     }
 
@@ -187,6 +247,8 @@ final class SensorManager {
 
     func invalidateMonitoring(at date: Date = Date()) {
         flowTask?.cancel()
+        flowTask = nil
+        popupTemps.removeAll()
         snapshot = MonitorSnapshot()
         heat = AdaptiveHeat()
         recent.record([:], snapshot: snapshot, at: date)
@@ -196,26 +258,53 @@ final class SensorManager {
         NotificationCenter.default.post(name: .chillMonitorUnavailable, object: self)
     }
 
-    private func updateReadings() {
+    private func updateReadings(control: Bool) {
         let started = Date()
         if let sample = lastSample, started.timeIntervalSince(sample) >= 6 {
             invalidateMonitoring(at: started)
-        } else if lastSample == nil, readInFlight, uiUpdatesEnabled {
+        } else if lastSample == nil, readInFlight != nil, uiUpdatesEnabled {
             // Battery telemetry is still available when helper reads stall.
-            refreshPower(source: powerSource(), at: started)
+            refreshPower(source: powerSource(), at: started, displayOnly: !control)
         }
         // Keep one outstanding XPC read even when the display goes stale.
-        guard let fanController, !readInFlight else { return }
-        readInFlight = true
+        guard let fanController else { return }
+        if let readInFlight {
+            // A slow display read must not crowd out a control poll. Never
+            // queue more control work behind an existing control request.
+            if control && readInFlight == .display { pendingControlRead = true }
+            return
+        }
+        readInFlight = control ? .control : .display
         let generation = wakeGeneration
         let source = powerSource()
         fanController.readSensors { [weak self] readings in
             guard let self else { return }
-            self.readInFlight = false
+            self.readInFlight = nil
+            defer {
+                if self.pendingControlRead {
+                    self.pendingControlRead = false
+                    self.updateReadings(control: true)
+                }
+            }
             guard generation == self.wakeGeneration else { return }
+            guard control || self.popupVisible else { return }
             let now = Date()
             guard (0..<6).contains(now.timeIntervalSince(started)) else {
                 self.invalidateMonitoring(at: now)
+                return
+            }
+            if self.popupVisible {
+                for key in [SMCKey.cpuComplex, SMCKey.gpuDie, SMCKey.keyboardTemp, SMCKey.batteryTemp] {
+                    self.popupTemps[key] = self.acceptedTemperature(readings[key], current: self.popupTemps[key] ?? 0)
+                }
+            }
+            // Only the regular poll advances curve smoothing, Adaptive, history
+            // and fan-control notifications. Never hide an unavailable helper.
+            if !control {
+                self.snapshot = MonitorSnapshot(readings)
+                self.refreshPower(source: source, at: now, displayOnly: true)
+                self.publishRevision()
+                NotificationCenter.default.post(name: readings.isEmpty ? .chillMonitorUnavailable : .chillDisplayReadingsDidUpdate, object: self)
                 return
             }
             self.recordMonitoring(readings, source: source, at: now)
@@ -248,13 +337,22 @@ final class SensorManager {
 
     /// Read the Mac branch once per sensor poll and share it with the graph.
     /// The fan loop never waits for battery telemetry.
-    private func refreshPower(source: AdaptiveDetector.Source, at date: Date) {
+    private func refreshPower(source: AdaptiveDetector.Source, at date: Date, displayOnly: Bool = false) {
+        if displayOnly && flowTask != nil { return }
         flowTask?.cancel()
+        let sample = snapshot
         flowTask = Task { @MainActor [weak self, readFlow] in
             let flow = await readFlow?()
             guard !Task.isCancelled, let self else { return }
+            self.flowTask = nil
             let fresh = (0..<6).contains(Date().timeIntervalSince(date)) && source == self.powerSource()
-            self.recordPower(fresh ? flow : nil, source: fresh ? source : .unknown, at: date)
+            if displayOnly {
+                guard self.popupVisible else { return }
+                self.currentFlow = fresh ? flow : nil
+                self.powerRevision &+= 1
+            } else {
+                self.recordPower(fresh ? flow : nil, source: fresh ? source : .unknown, at: date, controlSample: sample)
+            }
         }
     }
 

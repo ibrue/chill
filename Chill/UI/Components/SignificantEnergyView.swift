@@ -20,21 +20,21 @@ struct SignificantEnergyView: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            .help("Up to three of your apps or processes using at least 1 W of CPU power for two consecutive samples. Excludes GPU and display power.")
+            .help("Up to three of your apps or processes using at least 1 W of CPU power for two consecutive two-second intervals. Excludes GPU and display power.")
             if expanded { results }
         }
         .task(id: expanded) {
             state = .measuring
             guard expanded else { return }
             // The popup is transient. Discard samples on close or collapse.
-            var monitor = AppEnergy()
+            var monitor = PopupAppEnergy()
             while !Task.isCancelled {
                 let apps = NSWorkspace.shared.runningApplications
                     .filter { $0.activationPolicy == .regular && !$0.isTerminated }
                 let counters = await AppEnergyReader.read(apps: Set(apps.map(\.processIdentifier)))
                 guard !Task.isCancelled else { return }
                 state = monitor.record(counters, at: Date())
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .seconds(SensorCadence.popup))
             }
         }
     }

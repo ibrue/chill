@@ -66,7 +66,8 @@ struct ComponentEnergy {
 
     func estimate(since previous: Self, system: Double) -> Split? {
         let elapsed = uptime - previous.uptime
-        guard (1..<6).contains(elapsed), system.isFinite, system > 0 else { return nil }
+        // Allow half-second popup samples with some polling jitter.
+        guard (0.25..<6).contains(elapsed), system.isFinite, system > 0 else { return nil }
         func watts(_ value: Double?, _ prior: Double?) -> Double? {
             guard let value, let prior, value > prior, prior >= 0 else { return nil }
             return (value - prior) / elapsed

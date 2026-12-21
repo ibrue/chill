@@ -9,9 +9,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
     private var statusObservers: [NSObjectProtocol] = []
-    private var statusUpdateWorkItem: DispatchWorkItem?
-    private var lastStatusUpdate = Date.distantPast
-    private let statusUpdateInterval: TimeInterval = 10
     private lazy var statusImage = NSImage(
         systemSymbolName: "thermometer.snowflake",
         accessibilityDescription: "Chill"
@@ -71,8 +68,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         let center = NotificationCenter.default
         statusObservers.forEach(center.removeObserver)
         statusObservers.removeAll()
-        statusUpdateWorkItem?.cancel()
-        statusUpdateWorkItem = nil
         // Release fan control on quit so the helper doesn't pin manual mode.
         profileApplier.stop(releasingOnQuit: true)
         let group = DispatchGroup()
@@ -268,11 +263,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         }
     }
 
+    func popoverDidShow(_ notification: Notification) {
+        refreshSensorUIState()
+    }
+
     func popoverDidClose(_ notification: Notification) {
         stopEventMonitoring()
         guard let closedPopover = notification.object as? NSPopover else { return }
         // Tear down the hosting graph so hidden views stop observing the
-        // two-second sensor stream and scheduling SwiftUI animations.
+        // sensor stream and scheduling SwiftUI animations.
         if let hostingController = closedPopover.contentViewController as? NSHostingController<AnyView> {
             hostingController.rootView = AnyView(EmptyView())
             hostingController.view.removeFromSuperview()
@@ -305,66 +304,31 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         let hasVisibleUI = popover?.isShown == true
             || settingsWindow?.isVisible == true
             || onboardingWindow?.isVisible == true
-        sensorManager.setUIUpdatesEnabled(hasVisibleUI)
+        sensorManager.setUIUpdatesEnabled(hasVisibleUI, popupVisible: popover?.isShown == true)
     }
 
     private func startStatusUpdates() {
         guard statusObservers.isEmpty else { return }
         let center = NotificationCenter.default
-        statusObservers = [
-            center.addObserver(forName: .chillMonitorUnavailable, object: sensorManager, queue: .main) { [weak self] _ in
-                self?.scheduleStatusItemUpdate()
-            },
-            center.addObserver(forName: .chillSensorReadingsDidUpdate, object: sensorManager, queue: .main) { [weak self] _ in
-                self?.scheduleStatusItemUpdate()
-            },
-            center.addObserver(forName: .chillMenuBarDisplayModeDidChange, object: settingsStore, queue: .main) { [weak self] _ in
-                self?.updateStatusItem()
-            },
+        let notifications: [Notification.Name] = [
+            .chillMonitorUnavailable, .chillSensorReadingsDidUpdate, .chillDisplayReadingsDidUpdate
         ]
+        statusObservers = notifications.map { name in
+            center.addObserver(forName: name, object: sensorManager, queue: .main) { [weak self] _ in
+                guard let self, self.settingsStore.menuBarDisplayMode != .iconOnly else { return }
+                self.updateStatusItem()
+            }
+        }
+        statusObservers.append(center.addObserver(forName: .chillMenuBarDisplayModeDidChange,
+                                                   object: settingsStore, queue: .main) { [weak self] _ in
+            self?.updateStatusItem()
+        })
         updateStatusItem()
     }
 
-    /// Menu-bar text does not need to relayout the system status bar at the
-    /// two-second control cadence. Coalesce it independently while retaining
-    /// the faster sensor stream for fan safety and visible Chill windows.
-    private func scheduleStatusItemUpdate() {
-        guard settingsStore.menuBarDisplayMode != .iconOnly else { return }
-        // Show first readings and loss immediately. Coalesce numeric changes.
-        if lastAvailability != statusAvailability {
-            updateStatusItem()
-            return
-        }
-        let delay = statusUpdateInterval - Date().timeIntervalSince(lastStatusUpdate)
-        guard delay > 0 else {
-            updateStatusItem()
-            return
-        }
-        guard statusUpdateWorkItem == nil else { return }
-        let workItem = DispatchWorkItem { [weak self] in
-            self?.statusUpdateWorkItem = nil
-            self?.updateStatusItem()
-        }
-        statusUpdateWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
-    }
-
-    private var lastAvailability: [Bool] = []
-    private var statusAvailability: [Bool] {
-        switch settingsStore.menuBarDisplayMode {
-        case .iconOnly: return []
-        case .temperature: return [sensorManager.displayedCPU > 0]
-        case .rpm: return [sensorManager.monitor.fan0 != nil]
-        case .temperatureAndRPM: return [sensorManager.displayedCPU > 0, sensorManager.monitor.fan0 != nil]
-        }
-    }
-
+    // Match the sensor cadence, only relayout the menu bar when its text changes.
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
-        statusUpdateWorkItem?.cancel()
-        statusUpdateWorkItem = nil
-        lastStatusUpdate = Date()
-        lastAvailability = statusAvailability
         let imagePosition: NSControl.ImagePosition = settingsStore.menuBarDisplayMode == .iconOnly ? .imageOnly : .imageLeft
         if button.imagePosition != imagePosition {
             button.imagePosition = imagePosition

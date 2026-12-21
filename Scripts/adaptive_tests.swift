@@ -21,6 +21,24 @@ private final class FakeController: FanControlling {
     }
 }
 
+private final class FakeSensorReader: SensorReadingProvider {
+    var times: [TimeInterval] = []
+    var delayNext = false
+    var reply: (([String: Float]) -> Void)?
+
+    func readSensors(completion: @escaping ([String: Float]) -> Void) {
+        precondition(reply == nil, "Overlapping sensor requests")
+        times.append(ProcessInfo.processInfo.systemUptime)
+        if delayNext {
+            delayNext = false
+            reply = completion
+            return
+        }
+        let preview = (2...4).contains(times.count)
+        completion(["Tp09": preview ? 107 : 50, "FNum": 1, "F0Ac": Float(times.count), "F0Mx": 6000])
+    }
+}
+
 private struct Replay {
     var detector = AdaptiveDetector()
     var now = Date(timeIntervalSince1970: 0)
@@ -50,6 +68,7 @@ private struct Replay {
 @main
 struct AdaptiveTests {
     static func main() {
+        testPolling()
         testPreferences()
         testDetector()
         testMacBaseline()
@@ -63,6 +82,60 @@ struct AdaptiveTests {
         testFreshness()
         testEnergy()
         print("Adaptive, profiles, preferences, power flow and energy mode tests passed")
+    }
+
+    static func testPolling() {
+        var clock = SensorCadence(start: 8)
+        precondition(clock.nextDelay(at: 8, popupVisible: false) == 2)
+        for i in 0...3 {
+            let now = 8 + Double(i) * 0.5
+            precondition(!clock.takeControlPoll(at: now))
+            precondition(clock.nextDelay(at: now, popupVisible: true) == 0.5)
+        }
+        precondition(clock.nextDelay(at: 9.75, popupVisible: false) == 0.25)
+        precondition(clock.takeControlPoll(at: 10) && clock.controlDue == 12)
+        precondition(clock.takeControlPoll(at: 100) && clock.controlDue == 102)
+
+        // Run the production timer against a fake reader. Only the three
+        // intermediate reads are hot. They must not change the control loop.
+        let sensors = SensorManager()
+        let reader = FakeSensorReader()
+        let engine = ProfileEngine()
+        let controller = FakeController()
+        let applier = ProfileApplier(sensorManager: sensors, profileEngine: engine, fanController: controller)
+        applier.start()
+        defer { applier.stop() }
+        engine.switchProfile(.adaptive)
+        engine.setBoostEnabled(true)
+        let start = Date()
+        sensors.attach(fanController: reader, readFlow: { nil }, powerSource: { .ac })
+        sensors.setUIUpdatesEnabled(true, popupVisible: true)
+        sensors.setUIUpdatesEnabled(true, popupVisible: true)
+        RunLoop.main.run(until: start.addingTimeInterval(1.75))
+        precondition(reader.times.count == 4 && sensors.monitor.fan0 == 4)
+        precondition(sensors.displayedCPU > 80 && sensors.cpuTemp == 50)
+        precondition(sensors.history.samples.count == 1 && !sensors.adaptiveHeat.active)
+        precondition(controller.targets.isEmpty && engine.boost == .armed)
+        RunLoop.main.run(until: start.addingTimeInterval(2.25))
+        precondition(reader.times.count == 5 && sensors.history.samples.count == 2)
+        precondition(sensors.cpuTemp == 50 && controller.targets.isEmpty)
+        // Settings remains visible. A late popup reply must be discarded.
+        reader.delayNext = true
+        RunLoop.main.run(until: start.addingTimeInterval(2.75))
+        precondition(reader.times.count == 6 && reader.reply != nil)
+        sensors.setUIUpdatesEnabled(true, popupVisible: false)
+        reader.reply?(["Tp09": 115, "F0Ac": 9999])
+        reader.reply = nil
+        precondition(sensors.displayedCPU == 50 && sensors.monitor.fan0 == 5)
+        RunLoop.main.run(until: start.addingTimeInterval(4.4))
+        precondition(reader.times.count == 7 && sensors.monitor.fan0 == 7)
+        sensors.setUIUpdatesEnabled(false)
+        let revision = sensors.sensorRevision
+        RunLoop.main.run(until: start.addingTimeInterval(6.4))
+        precondition(reader.times.count == 8 && sensors.sensorRevision == revision)
+        precondition(sensors.history.samples.count == 4 && controller.targets.isEmpty)
+        let offsets = reader.times.map { String(format: "%.2f", $0 - reader.times[0]) }
+        print("Popup, Settings and background poll times in seconds", offsets)
     }
 
     static func testPreferences() {
@@ -243,6 +316,8 @@ struct AdaptiveTests {
         precondition(ComponentEnergy.joules(-1, unit: "mJ") == nil)
         precondition(ComponentEnergy.joules(20, unit: "watts") == nil)
         let before = ComponentEnergy(uptime: 100, cpu: 70, gpu: 10)
+        let fast = ComponentEnergy(uptime: 100.5, cpu: 71, gpu: 10.5)
+        precondition(fast.estimate(since: before, system: 9) == .init(cpu: 2, gpu: 1, other: 6))
         let now = ComponentEnergy(uptime: 102, cpu: 80, gpu: 12)
         precondition(now.estimate(since: before, system: 19) == .init(cpu: 5, gpu: 1, other: 13))
         precondition(now.estimate(since: before, system: 5) == nil)
@@ -312,6 +387,15 @@ struct AdaptiveTests {
         _ = poll(many(2))
         precondition(poll(many(3)) == .ready([.init(id: 24, watts: 5), .init(id: 23, watts: 4),
                                                .init(id: 22, watts: 3)]))
+        var popup = PopupAppEnergy()
+        for tick in 0...12 {
+            now.addTimeInterval(0.5)
+            let counter = Counter(app: 1, start: 1, nanojoules: UInt64(tick + 1) * 1_000_000_000)
+            let state = popup.record([1: counter], at: now)
+            precondition(state == (tick < 8 ? .measuring : .ready([.init(id: 1, watts: 2)])))
+        }
+        precondition(popup.record(counters(12), at: now.addingTimeInterval(6)) == .measuring)
+        precondition(popup.record([:], at: now.addingTimeInterval(6.5)) == .unavailable)
         print("App energy tests passed for grouping, bursts, PID reuse, missing counters, gaps and ranking")
     }
 

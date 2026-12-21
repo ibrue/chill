@@ -1,5 +1,26 @@
 import Foundation
 
+/// Stagger four two-second measurements so the popup can refresh every
+/// half second without treating a one-second burst as sustained demand.
+struct PopupAppEnergy {
+    private var windows = Array(repeating: AppEnergy(), count: 4)
+    private var index = 0
+    private var lastSample: Date?
+
+    mutating func record(_ current: [pid_t: AppEnergy.Counter], at now: Date) -> AppEnergy.State {
+        guard current.values.contains(where: { $0.nanojoules > 0 }) else {
+            self = PopupAppEnergy()
+            return .unavailable
+        }
+        if let lastSample, !(0.25...1).contains(now.timeIntervalSince(lastSample)) {
+            self = PopupAppEnergy()
+        }
+        lastSample = now
+        defer { index = (index + 1) % windows.count }
+        return windows[index].record(current, at: now)
+    }
+}
+
 /// Two consecutive intervals at or above 1 W. These are CPU energy deltas only,
 /// independent of the Mac power graph, fan profile and energy mode.
 struct AppEnergy {

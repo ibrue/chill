@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Chill Spinflake small sizes</title>
+  <defs>
+    <linearGradient id="tile" x1=".15" y1="0" x2=".85" y2="1">
+      <stop offset="0" stop-color="#1B2B3F"/><stop offset="1" stop-color="#070C14"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFF" stop-opacity=".24"/><stop offset=".35" stop-color="#FFF" stop-opacity=".07"/><stop offset="1" stop-color="#FFF" stop-opacity=".1"/>
+    </linearGradient>
+    <radialGradient id="ice" gradientUnits="userSpaceOnUse" cx="512" cy="512" r="300">
+      <stop offset="0" stop-color="#56BEF5"/><stop offset="1" stop-color="#C6F7EB"/>
+    </radialGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="188" fill="url(#tile)"/>
+  <rect x="104" y="104" width="816" height="816" rx="184" fill="none" stroke="url(#edge)" stroke-width="8"/>
+  <path fill="none" stroke="url(#ice)" stroke-width="72" stroke-linecap="round" stroke-linejoin="round" d="M512.0 512.0L512.0 229.0M512.0 373.8C574.6 369.4 624.3 337.0 643.8 280.9M512.0 512.0L757.1 370.5M631.7 442.9C666.8 495.0 719.7 521.8 778.0 510.5M512.0 512.0L757.1 653.5M631.7 581.1C604.1 637.5 607.4 696.8 646.3 741.7M512.0 512.0L512.0 795.0M512.0 650.2C449.4 654.6 399.7 687.0 380.2 743.1M512.0 512.0L266.9 653.5M392.3 581.1C357.2 529.0 304.3 502.2 246.0 513.5M512.0 512.0L266.9 370.5M392.3 442.9C419.9 386.5 416.6 327.2 377.7 282.3"/>
+</svg>

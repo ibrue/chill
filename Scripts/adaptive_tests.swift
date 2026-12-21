@@ -521,6 +521,10 @@ struct AdaptiveTests {
         precondition(PowerMonitor.percentage(current: 45, maximum: 90) == 50)
         precondition(PowerMonitor.percentage(current: 101, maximum: 100) == nil)
         precondition(PowerMonitor.percentage(current: 40, maximum: 0) == nil)
+        precondition(PowerMonitor.chargeTime(minutes: 129) == "2h 9m until fully charged")
+        precondition(PowerMonitor.chargeTime(minutes: 120) == "2h until fully charged")
+        precondition(PowerMonitor.chargeTime(minutes: 45) == "45m until fully charged")
+        for unknown in [nil, -1, 0] { precondition(PowerMonitor.chargeTime(minutes: unknown) == nil) }
         precondition(FanProfile.auto.id.uuidString == "10000000-0000-0000-0000-000000000001")
         precondition(FanProfile.quickProfiles == [.auto, .adaptive, .performance, .maximum])
         precondition(FanProfile.allBuiltIn.last == .maximum)

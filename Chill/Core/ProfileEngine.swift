@@ -5,6 +5,8 @@ import OSLog
 extension Notification.Name {
     static let chillActiveProfileDidChange = Notification.Name("com.chill.active-profile-did-change")
     static let chillBoostDisabled = Notification.Name("com.chill.boost-disabled")
+    /// Posted after Chill gives up control. `userInfo["reason"]` holds the text.
+    static let chillFanControlFailed = Notification.Name("com.chill.fan-control-failed")
 }
 
 /// Manages fan profiles and target RPM computation
@@ -33,6 +35,11 @@ final class ProfileEngine {
         manualFailure = message
         Logger(subsystem: ChillConstants.appBundleID, category: "FanControl")
             .error("\(message, privacy: .public)")
+        reportFailure(message)
+    }
+
+    private func reportFailure(_ reason: String) {
+        NotificationCenter.default.post(name: .chillFanControlFailed, object: self, userInfo: ["reason": reason])
     }
 
     func setBoostEnabled(_ enabled: Bool) {
@@ -43,6 +50,7 @@ final class ProfileEngine {
     }
 
     func suspendBoostForSleep() {
+        timedMax?.restoresBoost = false
         guard boost.enabled else { return }
         boost = .off
         NotificationCenter.default.post(name: .chillBoostDisabled, object: self)
@@ -58,6 +66,72 @@ final class ProfileEngine {
             prefersBoost = false
         }
         boost = state
+        if state == .failed {
+            reportFailure("Auto Boost stopped · \(lastBoostFailure?.reason ?? "Control unconfirmed")")
+        }
+    }
+
+    // MARK: - Timed Max
+
+    /// Runs over the selected profile and app rules without changing either,
+    /// so whatever applies when it ends takes over again.
+    struct TimedMax: Equatable {
+        let started: Date
+        let ends: Date
+        fileprivate(set) var restoresBoost: Bool
+    }
+
+    static let timedMaxMinutes = [10, 30, 60]
+    private(set) var timedMax: TimedMax?
+    @ObservationIgnored private var timedMaxExpiry: DispatchWorkItem?
+
+    /// The profile that returns when the timer ends.
+    var profileAfterTimedMax: FanProfile { appRuleProfile ?? selectedProfile }
+
+    func startTimedMax(minutes: Int, at now: Date = Date()) {
+        guard minutes > 0 else { return }
+        let previousID = activeProfile.id
+        manualFailure = nil
+        // Going back to an untimed Max would make the timer pointless.
+        if selectedProfile.usesMaximumFanSpeed { selectedProfile = .auto }
+        let ends = now.addingTimeInterval(Double(minutes) * 60)
+        timedMax = TimedMax(started: now, ends: ends,
+                            restoresBoost: timedMax?.restoresBoost ?? boost.enabled)
+        lastRPMDecreaseTime = Date()
+        scheduleTimedMaxExpiry(after: ends.timeIntervalSince(now))
+        notifyIfActiveProfileChanged(from: previousID)
+    }
+
+    func endTimedMax() {
+        guard let ending = timedMax else { return }
+        let previousID = activeProfile.id
+        clearTimedMax()
+        lastRPMDecreaseTime = Date()
+        notifyIfActiveProfileChanged(from: previousID)
+        // Restore only a boost that this timer interrupted. Sleep clears it.
+        if ending.restoresBoost, prefersBoost, activeProfile.isAdaptive, boost == .off {
+            boost = .armed
+        }
+    }
+
+    /// Also called on wake, in case the timer ran out during sleep.
+    func endTimedMaxIfDue(at now: Date = Date()) {
+        guard let timedMax, now >= timedMax.ends else { return }
+        endTimedMax()
+    }
+
+    private func clearTimedMax() {
+        timedMaxExpiry?.cancel()
+        timedMaxExpiry = nil
+        timedMax = nil
+    }
+
+    private func scheduleTimedMaxExpiry(after delay: TimeInterval) {
+        timedMaxExpiry?.cancel()
+        let task = DispatchWorkItem { [weak self] in self?.endTimedMax() }
+        timedMaxExpiry = task
+        // Wall time keeps counting while the Mac sleeps.
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + delay, execute: task)
     }
 
     private(set) var selectedProfile: FanProfile = .auto
@@ -68,8 +142,10 @@ final class ProfileEngine {
     private(set) var rulesPaused: Bool {
         didSet { defaults?.set(rulesPaused, forKey: "appRulesPaused") }
     }
-    var ruleOverrideProfile: FanProfile? { rulesPaused ? nil : matchingProfile }
+    private var appRuleProfile: FanProfile? { rulesPaused ? nil : matchingProfile }
+    var ruleOverrideProfile: FanProfile? { timedMax == nil ? appRuleProfile : nil }
     var ruleDescription: String {
+        if timedMax != nil { return "Timed Max" }
         if rulesPaused { return "Rules paused" }
         guard ruleOverrideProfile != nil else { return "User selected" }
         return matchingApp.map { "App rule · \($0)" } ?? "App rule active"
@@ -84,7 +160,7 @@ final class ProfileEngine {
     private var lastRPMDecreaseTime: Date = Date()
 
     var activeProfile: FanProfile {
-        ruleOverrideProfile ?? selectedProfile
+        timedMax == nil ? ruleOverrideProfile ?? selectedProfile : .maximum
     }
 
     // MARK: - Profile Evaluation
@@ -164,6 +240,7 @@ final class ProfileEngine {
     func switchProfile(_ profile: FanProfile) {
         manualFailure = nil
         let previousID = activeProfile.id
+        clearTimedMax()
         // Commit selection and override policy together. Do not briefly apply
         // the previous manual selection when returning from an app rule.
         if profile.usesAutomaticFanControl && (hasEnabledRules || matchingProfile != nil) {

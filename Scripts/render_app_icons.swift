@@ -3,7 +3,7 @@ import AppKit
 // Rasterize the editable Chill mark for the catalog, in-app UI and site.
 // Passing an output directory keeps the production catalog untouched.
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-let artwork = root.appendingPathComponent("design/airfoil")
+let artwork = root.appendingPathComponent("design/spinflake")
 let catalog = root.appendingPathComponent("Chill/Assets.xcassets/AppIcon.appiconset")
 let output = CommandLine.arguments.dropFirst().first.map { URL(fileURLWithPath: $0) } ?? catalog
 
@@ -21,8 +21,10 @@ enum RenderError: Error {
     case cannotRender(String)
 }
 
-func render(pixels: Int) throws -> Data {
-    let source = artwork.appendingPathComponent("chill-icon.svg")
+/// The smallest sizes use a heavier drawing so the branches stay clear.
+func render(pixels: Int, drawing: String? = nil) throws -> Data {
+    let name = drawing ?? (pixels <= 32 ? "chill-icon-small.svg" : "chill-icon.svg")
+    let source = artwork.appendingPathComponent(name)
     guard let icon = NSImage(contentsOf: source),
           let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -59,5 +61,8 @@ if CommandLine.arguments.count == 1 {
     let mark = catalog.deletingLastPathComponent().appendingPathComponent("ChillMark.imageset")
     try render(pixels: 128).write(to: mark.appendingPathComponent("ChillMark.png"), options: .atomic)
     try render(pixels: 256).write(to: mark.appendingPathComponent("ChillMark@2x.png"), options: .atomic)
+    let menuBar = catalog.deletingLastPathComponent().appendingPathComponent("MenuBarIcon.imageset")
+    try render(pixels: 18, drawing: "menu-bar.svg").write(to: menuBar.appendingPathComponent("MenuBarIcon.png"), options: .atomic)
+    try render(pixels: 36, drawing: "menu-bar.svg").write(to: menuBar.appendingPathComponent("MenuBarIcon@2x.png"), options: .atomic)
     try render(pixels: 512).write(to: root.appendingPathComponent("docs/icon.png"), options: .atomic)
 }

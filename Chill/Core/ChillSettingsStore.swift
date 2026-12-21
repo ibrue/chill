@@ -30,6 +30,8 @@ final class ChillSettingsStore {
         static let appRules = "appRules"
         static let menuBarDisplayMode = "menuBarDisplayMode"
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
+        static let alertsOnFanFailure = "alertsOnFanFailure"
+        static let alertsOnHighTemperature = "alertsOnHighTemperature"
     }
 
     private let defaults: UserDefaults
@@ -53,6 +55,14 @@ final class ChillSettingsStore {
         }
     }
 
+    /// Notifications stay off until the user turns them on.
+    var alertsOnFanFailure: Bool = false {
+        didSet { defaults.set(alertsOnFanFailure, forKey: Key.alertsOnFanFailure) }
+    }
+    var alertsOnHighTemperature: Bool = false {
+        didSet { defaults.set(alertsOnHighTemperature, forKey: Key.alertsOnHighTemperature) }
+    }
+
     var allProfiles: [FanProfile] {
         FanProfile.allBuiltIn + customProfiles
     }
@@ -66,6 +76,8 @@ final class ChillSettingsStore {
         customProfiles = Self.loadCustomProfiles(from: defaults)
         appRules = Self.loadAppRules(from: defaults)
         hasCompletedOnboarding = defaults.bool(forKey: Key.hasCompletedOnboarding)
+        alertsOnFanFailure = defaults.bool(forKey: Key.alertsOnFanFailure)
+        alertsOnHighTemperature = defaults.bool(forKey: Key.alertsOnHighTemperature)
         if let rawValue = defaults.string(forKey: Key.menuBarDisplayMode),
            let mode = MenuBarDisplayMode(rawValue: rawValue) {
             menuBarDisplayMode = mode

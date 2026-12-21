@@ -31,25 +31,37 @@ chown root:wheel "$HELPER_PATH" "$HELPER_PLIST" 2>/dev/null || true
 chmod 544 "$HELPER_PATH" 2>/dev/null || true
 chmod 644 "$HELPER_PLIST" 2>/dev/null || true
 
-# Tear down any previously-registered instance so bootstrap starts from a clean
-# slate. Harmless no-op when nothing is loaded.
-launchctl bootout "system/$HELPER_LABEL" 2>/dev/null || true
+# launchd returns from bootout before a slow helper has quit, and refuses to
+# bootstrap the label until it has. Wait for it to go, then retry the load.
+# Without this, an update could leave the helper offline until a restart.
+unload_helper() { # domain
+    launchctl bootout "$1/$HELPER_LABEL" 2>/dev/null || true
+    for _ in {1..75}; do
+        launchctl print "$1/$HELPER_LABEL" >/dev/null 2>&1 || return 0
+        sleep 0.2
+    done
+    return 1
+}
+
+load_helper() { # domain
+    launchctl enable "$1/$HELPER_LABEL" 2>/dev/null || true
+    for _ in {1..10}; do
+        launchctl bootstrap "$1" "$HELPER_PLIST" 2>/dev/null || true
+        launchctl print "$1/$HELPER_LABEL" >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    return 1
+}
+
+unload_helper system || echo "Chill: the previous helper is slow to quit." >&2
 
 # Versions through 1.0.1 redirected every successful fan update to this file,
 # which could grow by hundreds of MB. The helper now uses bounded unified
 # logging, so remove the exact obsolete file while the old daemon is stopped.
 rm -f "$LEGACY_HELPER_LOG" 2>/dev/null || true
 
-# Load the daemon. Treat a non-zero bootstrap as non-fatal and fall back to the
-# legacy loader; the authoritative check is `launchctl print` below.
-if ! launchctl bootstrap system "$HELPER_PLIST" 2>/dev/null; then
-    launchctl load -w "$HELPER_PLIST" 2>/dev/null || true
-fi
-
-launchctl enable "system/$HELPER_LABEL" 2>/dev/null || true
-launchctl kickstart -k "system/$HELPER_LABEL" 2>/dev/null || true
-
-if launchctl print "system/$HELPER_LABEL" >/dev/null 2>&1; then
+# RunAtLoad starts the helper as soon as it is loaded.
+if load_helper system; then
     echo "Chill: helper ${HELPER_LABEL} is loaded."
 else
     echo "Chill: helper not loaded yet; it will start at next boot/login." >&2

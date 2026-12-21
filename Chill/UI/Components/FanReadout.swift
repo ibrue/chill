@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Compact horizontal "Fan N · 2400 RPM" cell. Used in the bottom row of the
-/// popover now that FanCurveChart carries the visual weight.
+/// popover below the temperature readings.
 struct FanReadout: View {
     let fanIndex: Int
     let rpm: Int?

@@ -13,7 +13,7 @@ struct PopoverView: View {
     var body: some View {
         VStack(spacing: 12) {
             header
-            curveCard
+            powerFlowCard
             if !sensorManager.isFanless {
                 ProfileSwitcher(profileEngine: profileEngine, additionalProfiles:
                     [.chill4, .chill8] + settingsStore.customProfiles)
@@ -75,7 +75,7 @@ struct PopoverView: View {
         .help(help)
     }
 
-    private var curveCard: some View {
+    private var powerFlowCard: some View {
         GlassCard(cornerRadius: 16, padding: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
@@ -89,7 +89,8 @@ struct PopoverView: View {
                     nowChip
                 }
 
-                ActiveProfileDetail()
+                LivePowerFlowView()
+                ActiveProfileStatus()
             }
         }
     }
@@ -141,8 +142,7 @@ struct PopoverView: View {
     }
 }
 
-/// System profiles have no user-controlled target curve.
-struct ActiveProfileDetail: View {
+struct ActiveProfileStatus: View {
     @Environment(SensorManager.self) private var sensors
     @Environment(FanController.self) private var controller
     @Environment(ProfileEngine.self) private var engine
@@ -158,8 +158,6 @@ struct ActiveProfileDetail: View {
                     .font(.callout)
                     .lineLimit(2, reservesSpace: true)
                     .help("Adaptive only suggests cooling. It never changes fan speeds.")
-            } else if !engine.activeProfile.usesAutomaticFanControl {
-                FanCurveChart(curve: engine.activeProfile.curve, currentTemp: sensors.displayedCPU)
             }
         }
     }

@@ -75,24 +75,35 @@ struct PowerFlowView: View {
     }
 }
 
+struct LivePowerFlowView: View {
+    @Environment(SensorManager.self) private var sensors
+    @State private var flow: PowerFlow?
+
+    var body: some View {
+        Group {
+            if let flow {
+                PowerFlowView(flow: flow)
+            } else {
+                Text("Power split unavailable").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 86)
+        .task(id: sensors.sensorRevision) {
+            let reading = await PowerFlowReader.read()
+            guard !Task.isCancelled else { return }
+            flow = reading
+        }
+    }
+}
+
 struct PowerControls: View {
     @Environment(EnergyController.self) private var energy
-    @Environment(SensorManager.self) private var sensors
     @State private var pending: EnergySettings.Choice?
-    @State private var flow: PowerFlow?
 
     var body: some View {
         GlassCard(cornerRadius: 14, padding: 12) {
             VStack(spacing: 8) {
                 PowerBar()
-                Group {
-                    if let flow {
-                        PowerFlowView(flow: flow)
-                    } else {
-                        Text("Power split unavailable").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(height: 86)
                 Divider().opacity(0.3)
                 if let pending {
                     HStack {
@@ -126,11 +137,6 @@ struct PowerControls: View {
             }
         }
         .onAppear { energy.refresh() }
-        .task(id: sensors.sensorRevision) {
-            let reading = await PowerFlowReader.read()
-            guard !Task.isCancelled else { return }
-            flow = reading
-        }
     }
 
     private func modeMenu(_ source: EnergySettings.Source, _ current: EnergySettings.Mode) -> some View {

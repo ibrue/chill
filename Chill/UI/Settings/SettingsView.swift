@@ -201,7 +201,10 @@ private struct OverviewSettingsPage: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    ActiveProfileDetail()
+                    ActiveProfileStatus()
+                    if !sensorManager.isFanless && !profileEngine.activeProfile.usesAutomaticFanControl {
+                        FanCurveChart(curve: profileEngine.activeProfile.curve, currentTemp: sensorManager.displayedCPU)
+                    }
 
                     HStack(spacing: 8) {
                         ForEach(sensorManager.isFanless ? [FanProfile.auto] : FanProfile.quickProfiles) { profile in

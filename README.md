@@ -19,6 +19,7 @@ See temperatures, fan speeds and power use from the menu bar. Leave cooling on m
 - **Adaptive** watches CPU and GPU heat and power use, with optional temporary cooling
 - **Power flow** shows charger, battery and Mac watts in the menu-bar popover when available
 - **Top Apps by CPU Power** groups identifiable helpers and ranks up to five apps, including loads below 1 W
+- **Power source** shows whether the Mac is on battery or its adapter, and the time until fully charged
 - **Energy modes** let you choose separate macOS settings for battery and charger use
 - **Chill 4° and 8°** start cooling earlier on the built-in curve
 - **Performance** uses a steeper fan curve for sustained workloads
@@ -233,7 +234,7 @@ In Settings > Profiles, click + to create a custom profile:
 
 ## Troubleshooting
 
-- **Helper offline** — Check the installed build in **Settings → Diagnostics**. If the helper is missing or the report says it is running without root privileges, reinstall the signed package and approve the macOS installer prompt.
+- **Helper offline** — If this started after an update to 1.0.12 or earlier, restart the Mac. The installer could fail to restart the helper. Otherwise, check the installed build in **Settings → Diagnostics**. If the helper is missing or the report says it is running without root privileges, reinstall the signed package and approve the macOS installer prompt.
 - **Profiles revert to Stock** — Check the Auto acknowledgement. Leave Stock selected and [copy a Developer Test report](#one-click-developer-test). Include the full report even if some reads failed. A working RPM sensor alone cannot confirm write access.
 - **Missing or slow readings** — A dash indicates a missing reading. Check the age shown beside the **Power flow** tabs.
 

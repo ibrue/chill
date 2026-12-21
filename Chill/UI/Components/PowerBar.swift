@@ -27,11 +27,24 @@ struct PowerBar: View {
     }
 
     var body: some View {
-        EnergyModeEditor(settings: energy.settings, active: source, percent: power.batteryPercent,
-                         charging: power.isCharging, busy: energy.busy, message: energy.message,
-                         pending: $pending) { choice in
-            pending = nil
-            energy.apply(choice)
+        VStack(alignment: .leading, spacing: 10) {
+            EnergyModeEditor(settings: energy.settings, active: source, percent: power.batteryPercent,
+                             charging: power.isCharging, busy: energy.busy, message: energy.message,
+                             pending: $pending) { choice in
+                pending = nil
+                energy.apply(choice)
+            }
+            if power.batteryPercent != nil, let description = power.sourceDescription {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(description)
+                    if let time = PowerMonitor.chargeTime(minutes: power.minutesToFull) {
+                        Text(time).monospacedDigit()
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
+            }
         }
         .onAppear { energy.refresh() }
     }

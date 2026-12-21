@@ -213,24 +213,27 @@ private final class MockSMCBridge: SMCBridgeAccess {
     private var writes: [String: Int] = [:]
     var results: [String: [Bool]] = [:]
     var readValues: [String: Float] = [:]
-    var uint8Values: [String: UInt8] = [:]
+    private var registers: [String: UInt8] = ["FNum": 2, "Ftst": 0, "F0Md": 0, "F1Md": 0]
+    var uint8Values: [String: UInt8] { lock.withLock { registers } }
 
-    func readFloat(key: String) -> Float? { readValues[key] }
-    func readUInt8(key: String) -> UInt8? { lock.withLock { uint8Values[key] } }
+    func readFloat(key: String) -> Float? { lock.withLock { readValues[key] } }
+    func readUInt8(key: String) -> UInt8? { lock.withLock { registers[key] } }
 
     func writeFloat(key: String, value: Float) -> Bool {
-        recordWrite(key)
+        let ok = recordWrite(key)
+        if ok { lock.withLock { readValues[key] = value } }
+        return ok
     }
 
     func writeUInt8(key: String, value: UInt8) -> Bool {
         let ok = recordWrite(key)
-        if ok { lock.withLock { uint8Values[key] = value } }
+        if ok { lock.withLock { registers[key] = value } }
         return ok
     }
 
     /// Simulates thermalmonitord silently dropping a fan back to auto.
     func reclaim(_ key: String) {
-        lock.withLock { uint8Values[key] = 0 }
+        lock.withLock { registers[key] = 0 }
     }
 
     func writeCount(for key: String) -> Int {

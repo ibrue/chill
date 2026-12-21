@@ -4,7 +4,7 @@
 
 - macOS 14.0 or later
 - Xcode 15.0 or later
-- Apple Silicon Mac (M1, M2, M3, M4 series)
+- Apple Silicon Mac (M1 through M6 series)
 - Administrator access for installing the helper daemon
 
 ## Step 1: Install XcodeGen

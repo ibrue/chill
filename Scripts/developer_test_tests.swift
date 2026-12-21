@@ -64,7 +64,7 @@ struct DeveloperTestTests {
         let helper: [String: Float] = ["FNum": 2, "F0Ac": 0, "F1Ac": 0, "F0Mx": 7826, "F1Mx": 7826,
                                        "Tp09": 38.5, "Tg0j": 42.5, "PSTR": .infinity, "PrivateKey": 5]
         let result = await DeveloperTest.run(context: context, readHelper: { $0(helper) }, readDirect: { direct })
-        for line in ["only F0md readable", "only F1md readable", "Fan speeds available", "GPU Tg0j is display only", "F0Ac 0.0",
+        for line in ["Fan 0 Auto, Fan 1 Auto", "Fan speeds available", "GPU Tg0j is display only", "F0Ac 0.0",
                      "F0md 'ui8 ' size=1 attributes=7 raw=00 value=0.0", "result=132", "result=130",
                      "Helper disconnected", "Fan 1 control unconfirmed", "Auto unconfirmed", "PSTR invalid",
                      "Write support and physical response untested"] {
@@ -81,6 +81,8 @@ struct DeveloperTestTests {
             precondition(ChillConstants.sensorValues(flags).isEmpty)
             precondition(ChillConstants.sensorValues(reply) == helper)
         }
+        let failed = DeveloperTest.report(context, helper: helper.merging([ChillConstants.helperLastFailure: 3]) { $1 }, direct: direct)
+        precondition(failed.text.contains("Last fan failure • manual mode was not accepted in time"))
         let missing = await DeveloperTest.run(context: context, readHelper: { $0([:]) },
                                               readDirect: { .init(error: "AppleSMC open failed") })
         precondition(missing.summary == "No helper readings · AppleSMC open failed")
@@ -99,6 +101,8 @@ struct DeveloperTestTests {
         precondition(summary(["FNum": 0]).contains("No fans reported"))
         precondition(summary(["FNum": 1, "F0Md": 0]).hasSuffix("Fan 0 Auto"))
         precondition(summary(["FNum": 2, "F0Md": 0, "F1Md": 1]).hasSuffix("Fan 0 Auto, Fan 1 Manual"))
+        precondition(summary(["FNum": 2, "F0Md": 3, "F1Md": 3]).hasSuffix("Fan 0 System (3), Fan 1 System (3)"))
+        precondition(summary(["FNum": 1, "F0md": 1]).hasSuffix("Fan 0 Manual"))
         precondition(summary(["FNum": 1, "F0Md": 2]).contains("unknown mode"))
         precondition(summary(["FNum": 2, "F0Md": 0]).contains("Fan 1 unavailable"))
         precondition(summary(["FNum": .nan]).contains("Fan count unavailable"))

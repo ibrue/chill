@@ -1,6 +1,6 @@
 # Chill — Claude in Xcode Instructions
 
-You are working on **Chill**, a macOS menu bar app that controls fan speeds on Apple Silicon Macs (M1–M4). This file is your full briefing. Read it before touching any code.
+You are working on **Chill**, a macOS menu bar app that controls fan speeds on Apple Silicon Macs (M1–M6). This file is your full briefing. Read it before touching any code.
 
 ---
 
@@ -36,6 +36,10 @@ Apple Silicon's `thermalmonitord` will **silently override** any fan speed you w
 5. On sleep/wake: firmware resets Ftst → re-establish 2s after wake
 ```
 
+**Timing:** macOS can hold mode 3 for 6–8 seconds after `Ftst = 1` on an M4 Pro, rejecting mode writes until then. Retry the mode write, and expect the target register to lag its write.
+
+**M5 and later:** the mode key is lowercase (`F0md`), `Ftst` is absent and manual mode is accepted directly. Probe the keys at runtime, never gate on a model list.
+
 **SMC data format on Apple Silicon:** 4-byte IEEE 754 float, little-endian. NOT Intel's old fixed-point SP78 format. See `Shared/SMCTypes.swift` for conversion functions.
 
 ---
@@ -45,7 +49,7 @@ Apple Silicon's `thermalmonitord` will **silently override** any fan speed you w
 | Key      | Purpose                                      |
 |----------|----------------------------------------------|
 | `Ftst`   | Unlock flag — write 1 to suppress thermalmonitord |
-| `F0Md`   | Fan 0 mode: 0 = auto, 1 = manual            |
+| `F0Md`   | Fan 0 mode: 0 = auto, 1 = manual, 3 = system (`F0md` on M5+) |
 | `F0Tg`   | Fan 0 target RPM (float32 LE)               |
 | `F0Ac`   | Fan 0 actual RPM (read-only)                |
 | `F1*`    | Fan 1 keys (MacBook Pro 14"/16" dual-fan)   |

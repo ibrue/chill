@@ -90,7 +90,7 @@ struct MonitorHistoryView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
         var lines = ["Chill \(version)", ProcessInfo.processInfo.operatingSystemVersionString,
                      controller.isHelperConnected ? "Helper online" : "Helper offline",
-                     "Model: \(M5ProGPUReader.machineModel())", controller.controlStatus]
+                     "Model: \(SupplementalGPUReader.machineModel())", controller.controlStatus]
         if let failure = engine.lastBoostFailure {
             lines.append("Last boost stop: \(ISO8601DateFormatter().string(from: failure.date)) · \(failure.reason)")
         }

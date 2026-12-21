@@ -30,7 +30,7 @@ struct HelperMonitorTests {
         for model in ["MacBookPro18,3", "Mac14,9", "Mac15,6", "Mac16,8", ""] {
             let values = poll(model, ["Tg0j": 101, "TG0D": 49, "Tp09": 55])
             precondition(values["Tg05"] == 49 && values["Tg0j"] == nil)
-            precondition(Set(bridge.queries).isDisjoint(with: M5ProGPUReader.candidates))
+            precondition(Set(bridge.queries).isDisjoint(with: SupplementalGPUReader.candidates))
         }
         for model in ["Mac17,9", "Mac17,8"] {
             let values = poll(model, ["Tp0j": 39, "Tg0j": 101, "F0Ac": 0, "F1Ac": 0])
@@ -60,7 +60,13 @@ struct HelperMonitorTests {
         param.keyInfo.dataType = 0x73703738
         param.setBytesArray([42, 128])
         precondition(SMCBridge.gpuTemperature(param) == 42.5)
-        var reader = M5ProGPUReader(model: "Mac17,9")
+        // M6 reads its extra cores and GPU sensors. The GPU stays display only.
+        for model in ["Mac18,1", "Mac18,5"] {
+            let values = poll(model, ["Tp0m": 71, "Tp09": 55, "Tg1e": 64])
+            precondition(values["Tp09"] == 71 && values["Tg1e"] == 64 && values["Tg05"] == nil)
+        }
+        precondition(poll("Mac16,8", ["Tp0m": 71, "Tp09": 55])["Tp09"] == 55)
+        var reader = SupplementalGPUReader(model: "Mac17,9")
         precondition(reader.read(at: 0) { $0 == "Tg1Y" ? 48 : .nan }?.key == "Tg1Y")
         precondition(reader.read(at: 1) { $0 == "Tg1Y" ? 49 : 72 }?.value == 49)
         precondition(reader.read(at: 2) { $0 == "Tg0U" ? 50 : 126 }?.key == "Tg0U")

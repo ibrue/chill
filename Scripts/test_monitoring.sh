@@ -1,5 +1,6 @@
 #!/bin/bash
 # Offline only. No app, XPC connection, live probe or power-setting changes.
+# Scripts/installer_handoff_test.sh covers the installer separately.
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p .build/monitoring

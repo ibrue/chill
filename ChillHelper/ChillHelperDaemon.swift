@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Security
 
 /// Main daemon class that sets up the XPC listener and manages SMC fan control.
 ///
@@ -31,6 +32,8 @@ class ChillHelperDaemon: NSObject {
     private var cpuCoreMissCount = 0
     private var nextCPUDiscovery = Date.distantPast
     private var gpuMonitor: M5ProGPUReader
+    private let verifyFanCommands: Bool
+    private var awaitingAutoReset = false
 
     private var maintainTimer: DispatchSourceTimer?
     private var maintainTicks = 0
@@ -42,15 +45,14 @@ class ChillHelperDaemon: NSObject {
     private var needsControl: Bool { currentFan0Mode || currentFan1Mode }
     private var shouldHoldUnlock: Bool { needsControl }
 
-    override init() {
-        smc = SMCBridgeHelper()
-        gpuMonitor = M5ProGPUReader(model: M5ProGPUReader.machineModel())
-        super.init()
+    override convenience init() {
+        self.init(smc: SMCBridgeHelper(), model: M5ProGPUReader.machineModel())
     }
 
     init(smc: SMCBridgeHelper, model: String = "") {
         self.smc = smc
         gpuMonitor = M5ProGPUReader(model: model)
+        verifyFanCommands = model == "Mac17,9" || model == "Mac17,8"
         super.init()
     }
 
@@ -59,9 +61,10 @@ class ChillHelperDaemon: NSObject {
         // Clear any leftover manual/suppression state from a previous run (or a
         // crashed helper, or an interrupted diagnostic) so the fans are under
         // normal macOS control until a client explicitly takes over.
-        controlQueue.sync { _ = self.smc.setAutoMode() }
+        controlQueue.sync { _ = self.returnToAuto() }
         setupTerminationHandler()
         listener = NSXPCListener(machServiceName: ChillConstants.helperMachServiceName)
+        listener?.setConnectionCodeSigningRequirement(Self.clientRequirement())
         listener?.delegate = self
         listener?.resume()
         Self.logger.info("XPC listener started")
@@ -207,6 +210,51 @@ class ChillHelperDaemon: NSObject {
 
     // MARK: - Fan Control Methods (XPC entry points, serialized on controlQueue)
 
+    /// An M5 Pro already reporting both modes and Ftst at zero needs no
+    /// manual unlock just to acknowledge Auto. Keep full recovery for any
+    /// outstanding control, unknown state, or failed manual request.
+    private func returnToAuto() -> Bool {
+        let alreadyAutomatic = verifyFanCommands && !needsControl && !awaitingAutoReset && confirmedAutoState
+        currentFan0Mode = false
+        currentFan1Mode = false
+        stopMaintainLoop()
+        let ok = alreadyAutomatic || (smc.setAutoMode() && confirmedAutoState)
+        awaitingAutoReset = !ok
+        return ok
+    }
+
+    private var confirmedAutoState: Bool {
+        guard verifyFanCommands else { return true }
+        return smc.readUInt8(key: SMCKey.fanCount) == 2
+            && smc.isManual(fanIndex: 0) == false
+            && smc.isManual(fanIndex: 1) == false
+            && smc.readUInt8(key: SMCKey.ftst) == 0
+    }
+
+    /// Check the target register. Physical fan speed lags the command.
+    private func confirmedManualMode(index: Int, target: Float) -> Bool {
+        guard verifyFanCommands else { return true }
+        let key = index == 0 ? SMCKey.fanTarget0 : SMCKey.fanTarget1
+        guard smc.isManual(fanIndex: index) == true,
+              let saved = smc.readFloat(key: key), abs(saved - target) < 1 else {
+            Self.logger.error("Fan \(index) manual mode or target readback did not match")
+            return false
+        }
+        return true
+    }
+
+    private func restoreAfterFailure() {
+        // Commands for both fans may already be queued. A successful recovery
+        // must not allow the next queued command to take one fan back over.
+        awaitingAutoReset = true
+        currentFan0Mode = false
+        currentFan1Mode = false
+        stopMaintainLoop()
+        if !smc.setAutoMode() || !confirmedAutoState {
+            Self.logger.error("Auto recovery after a rejected fan request is unconfirmed")
+        }
+    }
+
     func setFanMode(manual: Bool, fanIndex: Int, targetRPM: Float, reply: @escaping (Bool) -> Void) {
         controlQueue.async {
             guard (0...1).contains(fanIndex) else {
@@ -215,7 +263,7 @@ class ChillHelperDaemon: NSObject {
             }
 
             if manual {
-                guard targetRPM.isFinite, targetRPM > 0 else {
+                guard !self.awaitingAutoReset, targetRPM.isFinite, targetRPM > 0 else {
                     reply(false)
                     return
                 }
@@ -226,12 +274,25 @@ class ChillHelperDaemon: NSObject {
                 // no XPC-to-SMC work at all.
                 if alreadyManual && abs(currentTarget - targetRPM) < 1
                     && self.smc.isManual(fanIndex: fanIndex) != false {
-                    reply(true)
+                    let confirmed = self.confirmedManualMode(index: fanIndex, target: currentTarget)
+                    if !confirmed { self.restoreAfterFailure() }
+                    reply(confirmed)
                     return
                 }
 
                 let takingControl = !self.needsControl
+                // Never attempt takeover on M5 Pro without readable, known
+                // mode registers. Alternate spellings stay probe-only.
+                if takingControl && !self.confirmedAutoState {
+                    self.awaitingAutoReset = true
+                    Self.logger.error("M5 Pro fan mode or unlock state unavailable or not automatic")
+                    reply(false)
+                    return
+                }
                 if takingControl && !self.smc.unlock() {
+                    self.awaitingAutoReset = true
+                    // A truncated reply can leave the actual unlock state uncertain.
+                    _ = self.smc.releaseControl()
                     reply(false)
                     return
                 }
@@ -239,7 +300,8 @@ class ChillHelperDaemon: NSObject {
                 let success = alreadyManual && self.smc.isManual(fanIndex: fanIndex) != false
                     ? self.smc.updateTarget(fanIndex: fanIndex, targetRPM: targetRPM)
                     : self.smc.setManualMode(fanIndex: fanIndex, targetRPM: targetRPM)
-                if success {
+                let confirmed = success && self.confirmedManualMode(index: fanIndex, target: targetRPM)
+                if confirmed {
                     if fanIndex == 0 {
                         self.currentFan0Mode = true
                         self.currentFan0Target = targetRPM
@@ -250,10 +312,10 @@ class ChillHelperDaemon: NSObject {
                     if takingControl {
                         self.startMaintainLoop()
                     }
-                } else if takingControl {
-                    _ = self.smc.releaseControl()
+                } else {
+                    self.restoreAfterFailure()
                 }
-                reply(success)
+                reply(confirmed)
                 return
             }
 
@@ -279,14 +341,7 @@ class ChillHelperDaemon: NSObject {
     func setAutoMode(reply: @escaping (Bool) -> Void) {
         controlQueue.async {
             Self.logger.info("Returning all fans to auto mode")
-            // Return both fans to auto and fully release so macOS resumes normal
-            // fan control. smc.setAutoMode() unlocks first (F*Md=0 needs Ftst=1),
-            // sets both fans to auto, then clears Ftst with retries.
-            self.currentFan0Mode = false
-            self.currentFan1Mode = false
-            let ok = self.smc.setAutoMode()
-            self.stopMaintainLoop()
-            reply(ok)
+            reply(self.returnToAuto())
         }
     }
 
@@ -451,6 +506,32 @@ class ChillHelperDaemon: NSObject {
 // MARK: - XPC Listener Delegate
 
 extension ChillHelperDaemon: NSXPCListenerDelegate {
+    // Match the shipping app's Developer ID requirement before XPC hands
+    // the connection to the delegate, including connection bookkeeping.
+    static let releaseClient = #"identifier "com.chill.app" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "3M3WQWGUZF""#
+
+    static func clientRequirement() -> String {
+        // Local source installations can have an ad-hoc helper. Only such a
+        // helper may pin the exact installed app instead of the release team.
+        var code: SecCode?
+        var helper: SecStaticCode?
+        var info: CFDictionary?
+        let signing = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &helper) == errSecSuccess, let helper,
+              SecCodeCopySigningInformation(helper, signing, &info) == errSecSuccess,
+              let flags = (info as NSDictionary?)?[kSecCodeInfoFlags] as? UInt32,
+              SecCodeSignatureFlags(rawValue: flags).contains(.adhoc) else { return releaseClient }
+        var app: SecStaticCode?
+        let url = URL(fileURLWithPath: "/Applications/Chill.app") as CFURL
+        guard SecStaticCodeCreateWithPath(url, [], &app) == errSecSuccess, let app,
+              SecCodeCopySigningInformation(app, signing, &info) == errSecSuccess,
+              let hash = (info as NSDictionary?)?[kSecCodeInfoUnique] as? Data, hash.count == 20 else {
+            return releaseClient
+        }
+        return #"identifier "com.chill.app" and cdhash H"\#(hash.map { String(format: "%02x", $0) }.joined())""#
+    }
+
     func listener(
         _ listener: NSXPCListener,
         shouldAcceptNewConnection newConnection: NSXPCConnection

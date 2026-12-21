@@ -41,11 +41,16 @@ struct HelperMonitorTests {
             precondition(!bridge.queries.contains("Tg0j"))
         }
         var param = SMCParamStruct()
+        precondition(SMCBridge.accepted(0, param))
+        precondition(!SMCBridge.accepted(-1, param))
         param.keyInfo.dataSize = 4
         param.keyInfo.dataType = 0x666c7420
         param.setBytesArray(smcBytesFromFloat(55.25))
         precondition(SMCBridge.gpuTemperature(param) == 55.25)
         param.result = 132
+        precondition(!SMCBridge.accepted(0, param))
+        param.result = 130
+        precondition(!SMCBridge.accepted(0, param))
         precondition(SMCBridge.gpuTemperature(param) == nil)
         param.result = 0
         param.keyInfo.dataSize = 2

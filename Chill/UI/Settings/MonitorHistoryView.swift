@@ -7,6 +7,7 @@ struct MonitorHistoryView: View {
     typealias Metric = MonitorHistory.Metric
     @Environment(SensorManager.self) private var sensors
     @Environment(FanController.self) private var controller
+    @Environment(ProfileEngine.self) private var engine
     @State private var metric = Metric.cpu
     @State private var message = ""
 
@@ -88,7 +89,13 @@ struct MonitorHistoryView: View {
     private func copyReport(_ history: MonitorHistory, now: Date) {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
         var lines = ["Chill \(version)", ProcessInfo.processInfo.operatingSystemVersionString,
-                     controller.isHelperConnected ? "Helper online" : "Helper offline"]
+                     controller.isHelperConnected ? "Helper online" : "Helper offline",
+                     "Model: \(M5ProGPUReader.machineModel())", controller.controlStatus]
+        if let failure = engine.lastBoostFailure {
+            lines.append("Last boost stop: \(ISO8601DateFormatter().string(from: failure.date)) · \(failure.reason)")
+        }
+        if let issue = sensors.monitor.fanControlIssue { lines.append(issue) }
+        if let failure = engine.manualFailure { lines.append(failure) }
         if let last = history.samples.last {
             lines.append("Last poll: " + ISO8601DateFormatter().string(from: last.date))
             if history.stale(at: now) { lines.append("Stale readings") }
@@ -98,7 +105,7 @@ struct MonitorHistoryView: View {
         } else { lines.append("Waiting for first poll") }
         NSPasteboard.general.clearContents()
         message = NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
-            ? "Copied app version, OS, helper status and last poll." : "Could not copy diagnostics."
+            ? "Copied model, versions, control status, boost diagnostics and last poll." : "Could not copy diagnostics."
     }
 
     private func export(_ history: MonitorHistory, since cutoff: Date) {

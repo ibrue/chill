@@ -77,6 +77,7 @@ struct AdaptiveTests {
         testAppEnergy()
         testSupplementalGPU()
         testProfiles()
+        testRejectedManualControl()
         testHeatResponse()
         testBoostRamp()
         testRampReplies()
@@ -555,6 +556,38 @@ struct AdaptiveTests {
         precondition(controller.targets.count == 6)
     }
 
+    static func testRejectedManualControl() {
+        let engine = ProfileEngine()
+        let controller = FakeController()
+        let sensors = SensorManager()
+        sensors.cpuTemp = 50
+        sensors.fanCount = 2
+        let apply = ProfileApplier(sensorManager: sensors, profileEngine: engine, fanController: controller)
+        apply.start()
+        defer { apply.stop() }
+        controller.deferReplies = true
+        engine.switchProfile(.performance)
+        precondition(controller.replies.count == 2)
+        controller.replies.removeFirst()(true)
+        controller.replies.removeFirst()(false)
+        precondition(engine.activeProfile == .auto && engine.manualFailure?.contains("Fan 1") == true)
+        precondition(controller.releases == 2)
+        NotificationCenter.default.post(name: .chillSensorReadingsDidUpdate, object: sensors)
+        precondition(controller.targets.count == 2)
+        engine.switchProfile(.chill4)
+        engine.switchProfile(.adaptive)
+        controller.replies.removeFirst()(false)
+        controller.replies.removeFirst()(true)
+        precondition(engine.activeProfile.isAdaptive && engine.manualFailure == nil)
+        precondition(controller.releases == 3)
+        engine.switchProfile(.maximum)
+        controller.replies.removeFirst()(false)
+        precondition(engine.activeProfile == .auto && controller.releases == 4)
+        controller.replies.removeFirst()(true)
+        precondition(engine.activeProfile == .auto && controller.releases == 4)
+        print("Manual rejection returns to Stock, ignores stale replies and never retries on a new poll")
+    }
+
     static func testHeatResponse() {
         let sensors = SensorManager()
         var now = Date(timeIntervalSince1970: 0)
@@ -574,8 +607,10 @@ struct AdaptiveTests {
         for _ in 0..<9 { precondition(sample(77)) }
         precondition(!sample(77))
         precondition(sample(95))
-        for _ in 0...22 { precondition(sample(82)) }
-        precondition(!sample(82)) // warm plateau ends the boost too
+        for _ in 0...22 { precondition(sample(80)) }
+        precondition(!sample(80)) // warm plateau ends the boost too
+        precondition(!sample(81) && !sample(81) && !sample(80))
+        precondition(!sample(81) && !sample(81) && sample(81))
         precondition(sample(107, 98))
         precondition(!sample(.nan, 126))
         precondition(sample(55, 95))
@@ -651,6 +686,15 @@ struct AdaptiveTests {
         ]))!
         nearLimit.advance(temperature: 85, at: now)
         precondition(nearLimit.targets == [6000.75])
+        var early = AdaptiveBoostRamp(snapshot: MonitorSnapshot([
+            "FNum": 1, "F0Mx": 6000, "F0Ac": 0
+        ]))!
+        early.advance(temperature: 81, at: now)
+        precondition(early.targets == [2400])
+        early.advance(temperature: 81, at: now.addingTimeInterval(2))
+        precondition(abs(early.targets[0] - 2700) < 0.01)
+        early.advance(temperature: 95, at: now.addingTimeInterval(4))
+        precondition(early.targets == [6000])
         print("Auto Boost ramp passed for sustained heat, jitter, spikes, cooldown, restart and unequal fan limits")
     }
 
@@ -739,6 +783,7 @@ struct AdaptiveTests {
         gpu["Tg05"] = nil
         poll(gpu)
         precondition(engine.boost == .failed && controller.releases == 3)
+        precondition(engine.lastBoostFailure?.reason == "GPU temperature unavailable")
         poll(hot)
         precondition(controller.targets == [7200, 6800]) // no retry after dropout
         engine.setBoostEnabled(true)
@@ -751,6 +796,7 @@ struct AdaptiveTests {
         precondition(engine.boost == .starting)
         controller.replies.removeFirst()(false)
         precondition(engine.boost == .failed && controller.releases == 5)
+        precondition(engine.lastBoostFailure?.reason == "Fan 0 command failed")
         controller.replies.removeFirst()(true)
         poll(hot)
         precondition(controller.targets.count == 6 && engine.boost == .failed)
@@ -776,6 +822,7 @@ struct AdaptiveTests {
         controller.isHelperConnected = false
         poll(hot)
         precondition(engine.boost == .failed && controller.releases == 8)
+        precondition(engine.lastBoostFailure?.reason == "Helper disconnected")
         controller.isHelperConnected = true
         engine.setBoostEnabled(true)
         poll(hot)
@@ -783,10 +830,12 @@ struct AdaptiveTests {
         changed["F1Mx"] = 7000
         poll(changed)
         precondition(controller.releases == 9 && engine.boost == .failed)
+        precondition(engine.lastBoostFailure?.reason == "Fan limits changed")
         engine.setBoostEnabled(true)
         poll(hot)
         sensors.invalidateMonitoring(at: now)
         precondition(controller.releases == 10 && engine.boost == .failed)
+        precondition(engine.lastBoostFailure?.reason == "Sensor readings lost or stale")
         engine.setBoostEnabled(true)
         for _ in 0..<2 { poll(["Tp09": 86, "FNum": 1, "F0Ac": 0, "F0Mx": 5600]) }
         precondition(engine.boost == .armed)
@@ -814,13 +863,28 @@ struct AdaptiveTests {
             precondition(engine.boost == (controller.deferReplies ? .starting : .active))
             return (applier, engine)
         }
+        let manual = FakeController(), manualEngine = ProfileEngine(), manualSensors = SensorManager()
+        manual.deferReplies = true
+        manualSensors.cpuTemp = 50
+        manualSensors.fanCount = 2
+        let apply = ProfileApplier(sensorManager: manualSensors, profileEngine: manualEngine, fanController: manual)
+        apply.start()
+        manualEngine.switchProfile(.maximum)
+        manual.replies.removeFirst()(true)
         RunLoop.main.run(until: Date().addingTimeInterval(6.5))
+        precondition(manualEngine.activeProfile == .auto && manual.releases == 2)
+        precondition(manualEngine.manualFailure?.contains("timed out") == true)
+        manual.replies.removeFirst()(true)
+        precondition(manualEngine.activeProfile == .auto && manual.releases == 2)
+        apply.stop()
         silent.replies.removeFirst()(true)
         for (applier, engine) in appliers {
             precondition(engine.boost == .failed)
             applier.stop()
         }
         precondition(stalled.releases == 2 && silent.releases == 2)
+        precondition(appliers[0].1.lastBoostFailure?.reason == "Sensor poll timed out")
+        precondition(appliers[1].1.lastBoostFailure?.reason == "Fan command timed out")
         print("Boost released on stalled polling and missing command acknowledgement")
     }
 

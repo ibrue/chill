@@ -27,6 +27,8 @@ final class ProfileApplier {
     private var lastObservedProfileID: UUID?
     private var wasAutomatic = false
     private var commandInFlight = false
+    private var profileGeneration: UInt64 = 0
+    private var manualDeadline: DispatchWorkItem?
     private var pendingTargets: [Float]?
     private var boostRamp: AdaptiveBoostRamp?
     private var outstandingBoostCommands = 0
@@ -54,7 +56,7 @@ final class ProfileApplier {
                 self?.activeProfileChanged()
             },
             center.addObserver(forName: .chillMonitorUnavailable, object: sensorManager, queue: .main) { [weak self] _ in
-                self?.endBoost(.failed)
+                self?.endBoost(.failed, failure: "Sensor readings lost or stale")
             },
             center.addObserver(forName: .chillBoostDisabled, object: profileEngine, queue: .main) { [weak self] _ in
                 self?.endBoost(.off)
@@ -64,6 +66,9 @@ final class ProfileApplier {
     }
 
     func stop(releasingOnQuit: Bool = false) {
+        profileGeneration &+= 1
+        manualDeadline?.cancel()
+        commandInFlight = false
         let center = NotificationCenter.default
         observers.forEach(center.removeObserver)
         observers.removeAll()
@@ -75,6 +80,9 @@ final class ProfileApplier {
     private func activeProfileChanged() {
         let profile = profileEngine.activeProfile
         guard lastObservedProfileID != profile.id else { return }
+        profileGeneration &+= 1
+        manualDeadline?.cancel()
+        commandInFlight = false
         endBoost(.off)
         let needsRelease = !wasAutomatic
         wasAutomatic = profile.usesAutomaticFanControl
@@ -139,15 +147,24 @@ final class ProfileApplier {
     private func applyAdaptiveBoost() {
         let heat = sensorManager.adaptiveHeat
         let snapshot = sensorManager.monitor
-        guard fanController.isHelperConnected, snapshot.cpu != nil,
-              let temperature = heat.temperature, let sampleDate = heat.lastPoll,
-              let limits = snapshot.confirmedFanLimits,
-              !boostUsesGPU || snapshot.gpu != nil else {
-            endBoost(.failed)
+        guard fanController.isHelperConnected else {
+            endBoost(.failed, failure: "Helper disconnected")
+            return
+        }
+        guard snapshot.cpu != nil, let temperature = heat.temperature, let sampleDate = heat.lastPoll else {
+            endBoost(.failed, failure: "CPU temperature unavailable")
+            return
+        }
+        guard !boostUsesGPU || snapshot.gpu != nil else {
+            endBoost(.failed, failure: "GPU temperature unavailable")
+            return
+        }
+        guard let limits = snapshot.confirmedFanLimits else {
+            endBoost(.failed, failure: snapshot.fanControlIssue)
             return
         }
         if let ramp = boostRamp {
-            guard limits == ramp.limits else { endBoost(.failed); return }
+            guard limits == ramp.limits else { endBoost(.failed, failure: "Fan limits changed"); return }
             guard heat.active else { endBoost(.armed); return }
             if snapshot.gpu != nil { boostUsesGPU = true }
             // Never queue ordinary steps behind slow replies. A new heat
@@ -176,7 +193,8 @@ final class ProfileApplier {
             fanController.setFanMode(manual: true, fanIndex: index, targetRPM: targets[index]) { [weak self] success in
                 guard let self, self.boostGeneration == generation else { return }
                 guard success, self.fanController.isHelperConnected else {
-                    self.endBoost(.failed)
+                    self.endBoost(.failed, failure: self.fanController.isHelperConnected
+                                  ? "Fan \(index) command failed" : "Helper disconnected")
                     return
                 }
                 self.outstandingBoostCommands -= 1
@@ -194,13 +212,14 @@ final class ProfileApplier {
         let generation = boostGeneration
         let task = DispatchWorkItem { [weak self] in
             guard let self, self.boostGeneration == generation else { return }
-            self.endBoost(.failed)
+            self.endBoost(.failed, failure: self.outstandingBoostCommands > 0
+                          ? "Fan command timed out" : "Sensor poll timed out")
         }
         boostDeadline = task
         DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: task)
     }
 
-    private func endBoost(_ state: ProfileEngine.BoostState, release: Bool = true) {
+    private func endBoost(_ state: ProfileEngine.BoostState, release: Bool = true, failure: String? = nil) {
         guard boostRamp != nil else { return }
         boostGeneration &+= 1
         boostDeadline?.cancel()
@@ -208,7 +227,7 @@ final class ProfileApplier {
         boostRamp = nil
         outstandingBoostCommands = 0
         boostUsesGPU = false
-        profileEngine.updateBoost(state)
+        profileEngine.updateBoost(state, failure: failure)
         if release { fanController.setAutoMode { _ in } }
     }
 
@@ -226,30 +245,44 @@ final class ProfileApplier {
         }
 
         commandInFlight = true
+        profileGeneration &+= 1
+        let generation = profileGeneration
         var remaining = targets.count
-        var allSucceeded = true
+        // A lost reply must not block all later profiles or leave one fan
+        // under manual control. Only this batch can trip its deadline.
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self, self.profileGeneration == generation, self.commandInFlight else { return }
+            self.profileEngine.rejectManualProfile(fan: nil)
+        }
+        manualDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: deadline)
 
-        let completion: (Bool) -> Void = { [weak self] success in
-            guard let self else { return }
-            allSucceeded = allSucceeded && success
+        let completion: (Int, Bool) -> Void = { [weak self] fan, success in
+            guard let self, self.profileGeneration == generation, self.commandInFlight else { return }
+            guard success else {
+                self.profileEngine.rejectManualProfile(fan: fan)
+                return
+            }
             remaining -= 1
             guard remaining == 0 else { return }
 
+            self.manualDeadline?.cancel()
             self.commandInFlight = false
-            if allSucceeded {
-                self.lastSentTargets = targets
-            }
+            self.lastSentTargets = targets
 
             if let pending = self.pendingTargets {
                 self.pendingTargets = nil
-                if self.lastSentTargets == nil || self.targetsDifferMeaningfully(pending, from: self.lastSentTargets ?? []) {
+                if self.targetsDifferMeaningfully(pending, from: targets) {
                     self.sendTargets(pending)
                 }
             }
         }
 
         for (fanIndex, target) in targets.enumerated() {
-            fanController.setFanMode(manual: true, fanIndex: fanIndex, targetRPM: target, completion: completion)
+            guard generation == profileGeneration else { break }
+            fanController.setFanMode(manual: true, fanIndex: fanIndex, targetRPM: target) { success in
+                completion(fanIndex, success)
+            }
         }
     }
 }

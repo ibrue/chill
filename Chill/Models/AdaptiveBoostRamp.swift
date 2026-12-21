@@ -27,10 +27,11 @@ struct AdaptiveBoostRamp {
             return
         }
 
-        // 55% at 85°C, 75% at 90°C, 91% at 94°C. Give fans that were
+        // 45% at 81°C, 55% at 85°C, 75% at 90°C, 91% at 94°C. Give fans that were
         // already spinning faster a small lift when taking control.
         let degrees = temperature - AdaptiveHeat.startTemperature
-        let fraction = max(0.40, 0.55 + 0.04 * degrees)
+        let slope: Float = temperature < 85 ? 0.025 : 0.04
+        let fraction = max(0.40, 0.55 + slope * (temperature - 85))
         let goals = limits.indices.map { i in
             let floor = entry[i] + (degrees >= 0 ? 0.05 * limits[i] : 0)
             return min(limits[i], max(floor, fraction * limits[i]))

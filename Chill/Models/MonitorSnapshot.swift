@@ -9,6 +9,7 @@ struct MonitorSnapshot {
     let supplementalGPU: (key: String, value: Float)?
     var displayGPU: Float? { gpu ?? supplementalGPU?.value }
     let confirmedFanLimits: [Float]?
+    let fanControlIssue: String?
     let temperatures: Set<String>
 
     init(_ readings: [String: Float] = [:]) {
@@ -33,21 +34,31 @@ struct MonitorSnapshot {
         }.first : nil
         // An inferred fan count or cached/default maximum is fine for display,
         // but never authorize an automatic takeover with either.
-        func limit(actual: String, maxKey: String) -> Float? {
-            guard let value = readings[maxKey], (1_000...20_000).contains(value),
-                  let speed = readings[actual], (0...value).contains(speed) else { return nil }
-            return value
+        func validateFans() -> ([Float]?, String?) {
+            guard let count = readings[SMCKey.fanCount], count == 1 || count == 2 else {
+                return (nil, "Fan count unavailable or unsupported")
+            }
+            if count == 1, readings[SMCKey.fanActual1] != nil || readings[SMCKey.fanMax1] != nil {
+                return (nil, "Conflicting fan count")
+            }
+            var limits: [Float] = []
+            for index in 0..<Int(count) {
+                let actual = index == 0 ? SMCKey.fanActual0 : SMCKey.fanActual1
+                let maximum = index == 0 ? SMCKey.fanMax0 : SMCKey.fanMax1
+                guard let limit = readings[maximum], (1_000...20_000).contains(limit) else {
+                    return (nil, "Fan \(index) maximum unavailable")
+                }
+                guard let speed = readings[actual], speed.isFinite, speed >= 0 else {
+                    return (nil, "Fan \(index) RPM unavailable")
+                }
+                guard speed <= limit else {
+                    return (nil, "Fan \(index) exceeded its reported maximum (\(speed) > \(limit) RPM)")
+                }
+                limits.append(limit)
+            }
+            return (limits, nil)
         }
-        let first = limit(actual: SMCKey.fanActual0, maxKey: SMCKey.fanMax0)
-        let second = limit(actual: SMCKey.fanActual1, maxKey: SMCKey.fanMax1)
-        if readings[SMCKey.fanCount] == 2, let first, let second {
-            confirmedFanLimits = [first, second]
-        } else if readings[SMCKey.fanCount] == 1, let first,
-                  readings[SMCKey.fanActual1] == nil, readings[SMCKey.fanMax1] == nil {
-            confirmedFanLimits = [first]
-        } else {
-            confirmedFanLimits = nil
-        }
+        (confirmedFanLimits, fanControlIssue) = validateFans()
         var valid = Set([SMCKey.cpuComplex, SMCKey.gpuDie, SMCKey.keyboardTemp, SMCKey.batteryTemp]
             .filter { key in readings[key].map { (10...125).contains($0) } ?? false })
         if let supplementalGPU { valid.insert(supplementalGPU.key) }

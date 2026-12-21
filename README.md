@@ -40,7 +40,7 @@ Uninstall any time with `brew uninstall --cask chill`.
 
 Grab the latest signed, notarized installer from the [releases page](https://github.com/ibrue/chill/releases/latest), open the `.pkg`, and follow the prompts.
 
-Either way you'll be asked for your admin password: Chill installs a small privileged helper to `/Library/PrivilegedHelperTools` (loaded as a LaunchDaemon) that does the actual fan control, then copies `Chill.app` to `/Applications` and launches it.
+macOS asks for administrator approval to install or update Chill's system helper. The menu-bar app runs under your account. The helper runs as root and handles fan commands, so switching fan profiles needs no additional password. The signed 1.0.10 helper checks the app's Developer ID signature before accepting a connection. Energy mode changes have a separate approval step.
 
 ## Updates
 
@@ -60,15 +60,27 @@ Chill refreshes temperatures, fan speeds, power flow and the menu-bar readout ev
 
 Click Chill for Stock, Adaptive, Performance and Max. Use the **Fan profile** menu below the graph for Chill 4°, Chill 8°, custom curves and **Return to Stock**. Stock keeps the original Auto profile ID. Selecting Stock or Adaptive directly pauses enabled app rules until you choose **Resume rules**, even across relaunches. A rule that selects either profile still ends normally when you leave that app.
 
-**Adaptive** starts on macOS Auto. It checks the latest CPU and GPU temperatures on each poll, even when power data is missing or slow to refresh. The popup flags heat at 95°C immediately or at 85°C across at least three polls spanning four seconds. These are Chill's response settings. The temperature tiles are smoothed, so a brief peak can trigger the indicator before it appears on a tile.
+**Adaptive** starts on macOS Auto. It checks the latest CPU and GPU temperatures on each poll, even when power data is missing or slow to refresh. The popup flags heat at 95°C immediately or at 81°C across at least three polls spanning four seconds. These are Chill's response settings. The temperature tiles are smoothed, so a brief peak can trigger the indicator before it appears on a tile.
 
-Turn on **Auto Boost** in Adaptive for gradual cooling. After sustained heat at 85°C, Chill starts from each fan's measured speed, using a starting minimum of 40% of its reported maximum. It raises the target by up to 5 percentage points per two-second control poll, or 10 points from 90°C. The target is about 55% at 85°C and 75% at 90°C, with a small lift for fans already running faster. At **95°C** on either CPU or GPU, Chill immediately requests full speed on that control poll.
+Turn on **Auto Boost** in Adaptive for gradual cooling. After sustained heat at 81°C, Chill starts from each fan's measured speed, using a starting minimum of 40% of its reported maximum. It raises the target by up to 5 percentage points per two-second control poll, or 10 points from 90°C. The target is about 45% at 81°C, 55% at 85°C and 75% at 90°C, with a small lift for fans already running faster. At **95°C** on either CPU or GPU, Chill immediately requests full speed on that control poll.
 
-Chill ignores small fluctuations and waits six seconds for lower demand before easing down by up to four percentage points per poll. It keeps each fan at least at its starting speed until it requests macOS Auto again after 20 seconds below 78°C or 45 seconds below 85°C.
+Chill ignores small fluctuations and waits six seconds for lower demand before easing down by up to four percentage points per poll. It keeps each fan at least at its starting speed until it requests macOS Auto again after 20 seconds below 78°C or 45 seconds below 81°C.
 
 Chill remembers your **Auto Boost** choice when you select Adaptive again, including after a relaunch. Leaving Adaptive, sleeping or quitting ends the current boost. Launching Chill, waking the Mac and triggering an app rule never arm boost on their own. When you select Adaptive, Chill waits for fresh readings and confirmed Auto before taking control. A boost failure clears the saved choice.
 
 Boost requires acknowledged Auto, a valid CPU temperature, a reported fan count of one or two, and current speed and maximum readings for every fan. If a required reading disappears during boost, the fan limits change, a command fails or the helper times out after six seconds, Chill requests Auto and disables boost. Check **Settings → Diagnostics** if Auto is unconfirmed. Power readings never trigger boost, and boost leaves macOS energy settings alone.
+
+**Settings → Diagnostics** shows the last Auto Boost failure and time for the current session. **History → Copy diagnostics** includes that reason. A rejected manual command or a missing reply after six seconds returns Chill to Stock, which pauses enabled app rules and requests Auto. Check the separate Auto acknowledgement before assuming control has returned to macOS.
+
+On M5 Pro, Chill checks both existing mode keys and the unlock flag before taking control. If both fans already report Auto and the flag is clear, initial confirmation needs no write. Manual requests require a matching mode and target readback. These checks are experimental. Physical fan control on M5 Pro remains unverified.
+
+### One-click Developer Test
+
+If a Mac shows readings but control is unavailable, leave it on Stock. Open **Settings → Diagnostics → Developer Test** and click **Run & Copy Report**. Expand the result to review it, then paste it into your support message. No Terminal or administrator access is needed. If you copy something else during the test, Chill preserves it and opens the report for manual copying.
+
+The test reads the helper and AppleSMC independently. It includes the Mac model, macOS and Chill versions, control status, any recorded boost stop, fan readings, temperatures and sensor errors. It excludes serial numbers, custom profile names and running apps. Chill copies the report locally and uploads nothing. A missing helper or direct read still produces a partial report.
+
+The test sends no fan commands and leaves the current profile unchanged. Readable mode and target keys cannot confirm that a fan accepts commands or changes speed. Lowercase mode keys are checked for diagnostics only. The standalone read-only fallback from this checkout is `swift Scripts/monitor_probe.swift --fans-only` without sudo.
 
 Adaptive separately compares recent Mac power with a **10 W estimated light-use baseline**. Actual light-use power varies with the Mac and its settings. Chill learns from stable, cool periods lasting at least a minute and saves only a power value, CPU temperature and date locally for each of battery, charging and plugged-in use. It ignores saved baselines older than 30 days. Without battery telemetry, it uses a separate session baseline for the SMC estimate. Hover over the Adaptive status to see the comparison.
 

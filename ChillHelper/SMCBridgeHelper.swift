@@ -154,7 +154,7 @@ class SMCBridgeHelper {
     /// fan at any time, so the readback is the only trustworthy signal.
     func isManual(fanIndex: Int) -> Bool? {
         let modeKey = fanIndex == 0 ? SMCKey.fanMode0 : SMCKey.fanMode1
-        guard let mode = smc.readUInt8(key: modeKey) else { return nil }
+        guard let mode = smc.readUInt8(key: modeKey), mode <= 1 else { return nil }
         return mode == 1
     }
 
@@ -174,11 +174,14 @@ class SMCBridgeHelper {
     /// Must unlock first because F*Md writes require Ftst=1.
     @discardableResult
     func setAutoMode() -> Bool {
-        unlock()
+        let unlocked = unlock()
         let s0 = setAutoMode(fanIndex: 0)
         let s1 = setAutoMode(fanIndex: 1)
-        releaseControl()
-        return s0 && s1
+        // Attempt every recovery step even if an earlier one failed. A
+        // failed Ftst release must never be acknowledged as system Auto.
+        let released = releaseControl()
+        let single = smc.readUInt8(key: SMCKey.fanCount) == 1
+        return unlocked && s0 && (single || s1) && released
     }
 
     // MARK: - Sensor Reads

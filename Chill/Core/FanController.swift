@@ -141,10 +141,11 @@ final class FanController: NSObject {
 
         proxy.setFanMode(manual: manual, fanIndex: fanIndex, targetRPM: targetRPM) { success in
             DispatchQueue.main.async {
-                if success, currentConnection === self.connection, !self.autoRequested {
+                let accepted = success && currentConnection === self.connection && !self.autoRequested
+                if accepted {
                     self.isManualMode = manual
                 }
-                completion(success)
+                completion(accepted)
             }
         }
     }

@@ -108,6 +108,9 @@ struct PopoverView: View {
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
             ProfilePillRow(profileEngine: profileEngine, compact: true)
+            if let failure = profileEngine.manualFailure, profileEngine.activeProfile == .auto {
+                Text(failure).font(Brand.labelFont).foregroundStyle(Brand.warmText)
+            }
             if profileEngine.activeProfile.isAdaptive {
                 AdaptiveSummary()
             }
@@ -190,7 +193,7 @@ private struct AdaptiveSummary: View {
         switch engine.boost {
         case .starting: return "Requesting extra cooling…"
         case .active: return heat.cooling ? "Cooling down · boost active" : "Auto Boost active"
-        case .failed: return "Boost stopped · check Diagnostics"
+        case .failed: return "Boost stopped · \(engine.lastBoostFailure?.reason ?? "Check Diagnostics")"
         case .armed where !ready: return "Waiting for confirmed readings"
         default: break
         }
@@ -236,7 +239,7 @@ private struct AdaptiveSummary: View {
                 .toggleStyle(.switch).controlSize(.small)
                 .fixedSize()
                 .disabled(!engine.boost.enabled && !ready)
-                .help("Ramp up after 4 seconds at 85°C and request full speed at 95°C. Return to macOS Auto after cooling. Chill remembers your choice when you select Adaptive again. Sleep stops boosting. A failure clears the choice.")
+                .help("Ramp up after 4 seconds at 81°C and request full speed at 95°C. Return to macOS Auto after cooling. Chill remembers your choice when you select Adaptive again. Sleep stops boosting. A failure clears the choice.")
         }
         .font(.system(size: 12))
     }

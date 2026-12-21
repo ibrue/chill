@@ -130,7 +130,7 @@ class SMCBridge {
 
     private func callSMC(_ inputStruct: inout SMCParamStruct) -> kern_return_t {
         var outputSize = MemoryLayout<SMCParamStruct>.size
-        return withUnsafeMutablePointer(to: &inputStruct) { ptr in
+        let transport = withUnsafeMutablePointer(to: &inputStruct) { ptr in
             IOConnectCallStructMethod(
                 connection,
                 Self.kSMCHandleYPCEvent,
@@ -140,6 +140,14 @@ class SMCBridge {
                 &outputSize
             )
         }
+        guard transport == KERN_SUCCESS else { return transport }
+        return outputSize == MemoryLayout<SMCParamStruct>.size ? transport : KERN_FAILURE
+    }
+
+    /// IOKit success only confirms that the response was delivered. A nonzero
+    /// SMC result means the controller rejected the lookup, read or write.
+    static func accepted(_ transport: kern_return_t, _ response: SMCParamStruct) -> Bool {
+        transport == KERN_SUCCESS && response.result == 0
     }
 
     /// Must be called from `queue`.
@@ -153,12 +161,9 @@ class SMCBridge {
         infoParam.data8 = SMCCommand.getKeyInfo.rawValue
 
         let result = callSMC(&infoParam)
-        // A successful transport can still carry "key not found". Do not
-        // cache failed discovery for the supplemental GPU sensors.
-        if M5ProGPUReader.candidates.contains(key), infoParam.result != 0 { return nil }
-        guard result == KERN_SUCCESS else {
+        guard Self.accepted(result, infoParam), (1...32).contains(infoParam.keyInfo.dataSize) else {
             if loggedInfoFailures.insert(key).inserted {
-                Self.logger.debug("SMC key unavailable: \(key, privacy: .public) (0x\(String(UInt32(bitPattern: result), radix: 16), privacy: .public))")
+                Self.logger.debug("SMC key \(key, privacy: .public) unavailable. IOKit \(result), SMC \(infoParam.result, privacy: .public)")
             }
             return nil
         }
@@ -185,9 +190,9 @@ class SMCBridge {
             readParam.data8 = SMCCommand.readKey.rawValue
 
             let readKR = callSMC(&readParam)
-            guard readKR == KERN_SUCCESS else {
+            guard Self.accepted(readKR, readParam) else {
                 if loggedReadFailures.insert(key).inserted {
-                    Self.logger.error("SMC read failed for \(key, privacy: .public): 0x\(String(UInt32(bitPattern: readKR), radix: 16), privacy: .public)")
+                    Self.logger.error("SMC read failed for \(key, privacy: .public). IOKit \(readKR), SMC \(readParam.result, privacy: .public)")
                 }
                 return nil
             }
@@ -195,7 +200,7 @@ class SMCBridge {
             loggedReadFailures.remove(key)
             // Use the successful metadata query even when the read reply
             // only returns bytes and does not echo the type and length.
-            if M5ProGPUReader.candidates.contains(key) { readParam.keyInfo = keyInfo }
+            readParam.keyInfo = keyInfo
             return readParam
         }
     }
@@ -205,7 +210,8 @@ class SMCBridge {
     private func writeSMC(key: String, bytes: [UInt8]) -> Bool {
         return queue.sync {
             guard isConnected else { return false }
-            guard let keyInfo = keyInfo(for: key) else { return false }
+            guard let keyInfo = keyInfo(for: key), keyInfo.dataSize == bytes.count,
+                  Self.validFanFormat(key, keyInfo) else { return false }
 
             var writeParam = SMCParamStruct()
             writeParam.key = fourCharCode(key)
@@ -214,20 +220,32 @@ class SMCBridge {
             writeParam.setBytesArray(bytes)
 
             let kr = callSMC(&writeParam)
-            if kr != KERN_SUCCESS {
-                // Surface the real status so "writes succeed" can be trusted.
-                // 0xe00002c2 = NotPrivileged, 0x84 = key not found, 0x82 = bad
-                // command (SMC still in system mode), 0xe00002c2/0x2bc = bad arg.
-                Self.logger.error("SMC write failed for \(key, privacy: .public): 0x\(String(UInt32(bitPattern: kr), radix: 16), privacy: .public)")
+            guard Self.accepted(kr, writeParam) else {
+                Self.logger.error("SMC write rejected for \(key, privacy: .public). IOKit \(kr), SMC \(writeParam.result, privacy: .public)")
+                return false
             }
-            return kr == KERN_SUCCESS
+            return true
         }
     }
 
     // MARK: - Public API
 
+    /// Check the metadata before interpreting a padded response. In
+    /// particular, a float can have a zero first byte without being Auto.
+    static func validFanFormat(_ key: String, _ info: SMCKeyInfoData) -> Bool {
+        switch key {
+        case SMCKey.fanCount, SMCKey.ftst, SMCKey.fanMode0, SMCKey.fanMode1:
+            return info.dataSize == 1 && info.dataType == 0x75693820 // ui8
+        case SMCKey.fanTarget0, SMCKey.fanTarget1, SMCKey.fanActual0, SMCKey.fanActual1,
+             SMCKey.fanMax0, SMCKey.fanMax1, SMCKey.fanMin0, SMCKey.fanMin1:
+            return info.dataSize == 4 && info.dataType == 0x666c7420 // flt
+        default:
+            return true
+        }
+    }
+
     func readFloat(key: String) -> Float? {
-        guard let param = readSMC(key: key) else { return nil }
+        guard let param = readSMC(key: key), Self.validFanFormat(key, param.keyInfo) else { return nil }
         if M5ProGPUReader.candidates.contains(key) {
             return Self.gpuTemperature(param)
         }
@@ -262,7 +280,7 @@ class SMCBridge {
     }
 
     func readUInt8(key: String) -> UInt8? {
-        guard let param = readSMC(key: key) else { return nil }
+        guard let param = readSMC(key: key), Self.validFanFormat(key, param.keyInfo) else { return nil }
         return uint8FromSMCBytes(param.getBytesArray())
     }
 

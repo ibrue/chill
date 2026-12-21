@@ -3,7 +3,9 @@ import Foundation
 /// A separate signal from the power trend. Battery data can be a minute old.
 /// These are Chill's responsiveness settings, not hardware limits.
 struct AdaptiveHeat {
-    static let startTemperature: Float = 85
+    // Begin the gentle part of the ramp four degrees before the original
+    // 85°C response. Leave the faster ramp and full-speed threshold alone.
+    static let startTemperature: Float = 81
     static let fullSpeedTemperature: Float = 95
     private(set) var lastPoll: Date?
     private var hotSince: Date?

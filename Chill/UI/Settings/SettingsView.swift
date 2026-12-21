@@ -335,7 +335,7 @@ private struct ProfilesSettingsPage: View {
                 }
             }
 
-            Text("Stock leaves cooling to macOS. Adaptive watches CPU and GPU temperatures and power use. Auto Boost gradually raises fan speeds during sustained heat and requests full speed at 95°C.")
+            Text("Stock leaves cooling to macOS. Adaptive watches CPU and GPU temperatures and power use. Auto Boost ramps up after four seconds at 81°C and requests full speed at 95°C.")
                 .font(.callout).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
                 ForEach(FanProfile.allBuiltIn.filter { !$0.usesAutomaticFanControl }) { profile in
@@ -474,6 +474,102 @@ private struct AppRulesSettingsPage: View {
     }
 }
 
+private struct DeveloperTestCard: View {
+    @Environment(FanController.self) private var fanController
+    @Environment(ProfileEngine.self) private var profileEngine
+    @State private var running: Task<Void, Never>?
+    @State private var report: DeveloperTest.Report?
+    @State private var copied = false
+    @State private var expanded = false
+
+    var body: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 16) {
+                    SettingsSectionTitle(
+                        icon: "stethoscope", title: "Developer Test",
+                        detail: "Checks the helper, fans and temperatures. No fan changes or uploads."
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button(action: runTest) {
+                        Label("Run & Copy Report", systemImage: "doc.on.doc")
+                            .opacity(running == nil ? 1 : 0)
+                            .overlay {
+                                if running != nil {
+                                    HStack {
+                                        ProgressView().controlSize(.small)
+                                        Text("Checking…")
+                                    }
+                                }
+                            }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .fixedSize()
+                    .disabled(running != nil)
+                    .accessibilityLabel(running == nil ? "Run and copy report" : "Checking sensors")
+                }
+                if let report {
+                    Divider()
+                    DisclosureGroup(isExpanded: $expanded) {
+                        ScrollView {
+                            Text(verbatim: report.text)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                        }
+                        .frame(height: 180)
+                        .background(Brand.raisedFill, in: RoundedRectangle(cornerRadius: 8))
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label(copied ? "Report copied" : "Report ready · select the text to copy",
+                                  systemImage: copied ? "checkmark.circle" : "doc.text")
+                            Text(report.summary)
+                                .font(Brand.labelFont)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+        }
+        .onDisappear {
+            running?.cancel()
+            running = nil
+        }
+    }
+
+    @MainActor private func runTest() {
+        guard running == nil else { return }
+        let context = DeveloperTest.Context(
+            profile: FanProfile.allBuiltIn.first { $0.id == profileEngine.activeProfile.id }?.name ?? "Custom",
+            boost: String(describing: profileEngine.boost),
+            controlStatus: fanController.controlStatus,
+            lastBoostFailure: profileEngine.lastBoostFailure,
+            manualFailure: profileEngine.manualFailure
+        )
+        let previousChange = NSPasteboard.general.changeCount
+        report = nil
+        copied = false
+        expanded = false
+        running = Task { @MainActor in
+            let result = await DeveloperTest.run(context: context, readHelper: fanController.readSensors(completion:))
+            guard !Task.isCancelled else { return }
+            running = nil
+            report = result
+            // Don't overwrite something the user copied while waiting for the helper.
+            let clipboard = NSPasteboard.general
+            if clipboard.changeCount == previousChange {
+                clipboard.prepareForNewContents(with: .currentHostOnly)
+                copied = clipboard.setString(result.text, forType: .string)
+            }
+            expanded = !copied
+        }
+    }
+}
+
 private struct DiagnosticsSettingsPage: View {
     @Environment(SensorManager.self) private var sensors
     @Environment(FanController.self) private var fanController
@@ -481,6 +577,8 @@ private struct DiagnosticsSettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            DeveloperTestCard()
+
             GlassCard {
                 VStack(alignment: .leading, spacing: 12) {
                     SettingsSectionTitle(icon: "info.circle.fill", title: "About Chill", detail: Brand.tagline)
@@ -491,6 +589,15 @@ private struct DiagnosticsSettingsPage: View {
                         InfoRow(label: "GPU sensor", value: "\(gpu.key) · experimental, display only")
                     }
                     InfoRow(label: "Fan speeds", value: sensors.monitor.fanStatus)
+                    if let issue = sensors.monitor.fanControlIssue, !sensors.isFanless {
+                        InfoRow(label: "Auto Boost input", value: issue)
+                    }
+                    if let failure = profileEngine.lastBoostFailure {
+                        InfoRow(label: "Last boost stop", value: "\(failure.date.formatted(date: .omitted, time: .standard)) · \(failure.reason)")
+                    }
+                    if let failure = profileEngine.manualFailure {
+                        InfoRow(label: "Manual control", value: failure)
+                    }
                     InfoRow(label: "Bundle", value: Bundle.main.bundleIdentifier ?? ChillConstants.appBundleID)
                 }
             }

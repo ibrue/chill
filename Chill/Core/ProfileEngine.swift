@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 
 extension Notification.Name {
     static let chillActiveProfileDidChange = Notification.Name("com.chill.active-profile-did-change")
@@ -21,6 +22,18 @@ final class ProfileEngine {
         didSet { defaults?.set(prefersBoost, forKey: Self.boostKey) }
     }
     private(set) var boost: BoostState = .off
+    private(set) var lastBoostFailure: (date: Date, reason: String)?
+    private(set) var manualFailure: String?
+
+    func rejectManualProfile(fan: Int?) {
+        guard !activeProfile.usesAutomaticFanControl else { return }
+        let reason = fan.map { "Fan \($0) control unconfirmed" } ?? "Fan command timed out"
+        let message = "\(reason) · returned to Stock"
+        switchProfile(.auto)
+        manualFailure = message
+        Logger(subsystem: ChillConstants.appBundleID, category: "FanControl")
+            .error("\(message, privacy: .public)")
+    }
 
     func setBoostEnabled(_ enabled: Bool) {
         guard activeProfile.isAdaptive, enabled != boost.enabled else { return }
@@ -35,9 +48,15 @@ final class ProfileEngine {
         NotificationCenter.default.post(name: .chillBoostDisabled, object: self)
     }
 
-    func updateBoost(_ state: BoostState) {
+    func updateBoost(_ state: BoostState, failure: String? = nil) {
         guard activeProfile.isAdaptive, boost.enabled else { return }
-        if state == .failed { prefersBoost = false }
+        if state == .failed {
+            let reason = failure ?? "Control unconfirmed"
+            lastBoostFailure = (Date(), reason)
+            Logger(subsystem: ChillConstants.appBundleID, category: "AutoBoost")
+                .error("Auto Boost stopped. Requesting macOS Auto. \(reason, privacy: .public)")
+            prefersBoost = false
+        }
         boost = state
     }
 
@@ -143,6 +162,7 @@ final class ProfileEngine {
 
     /// Switch active profile
     func switchProfile(_ profile: FanProfile) {
+        manualFailure = nil
         let previousID = activeProfile.id
         // Commit selection and override policy together. Do not briefly apply
         // the previous manual selection when returning from an app rule.

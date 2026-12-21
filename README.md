@@ -7,7 +7,7 @@ A beautiful, minimal menu bar app for controlling Apple Silicon Mac fans via SMC
 ## Features
 
 - **Stock** keeps the fans on macOS Auto
-- **Adaptive** watches for sustained increases in power and CPU temperature while macOS manages the fans
+- **Adaptive** watches CPU and GPU heat and power use, with optional temporary cooling
 - **Power flow** shows charger, battery and Mac watts in the menu-bar popover when available
 - **Energy modes** let you choose separate macOS settings for battery and charger use
 - **Chill 4°**: Apple-default CPU curve shifted 4°C earlier
@@ -55,21 +55,25 @@ Starting in 1.0.4, automatic checks and downloads are on by default. Existing pr
 
 Chill shows CPU temperature by default unless you already saved a display preference. Missing values appear as a dash. A stopped fan reads 0 RPM.
 
-Click Chill for Stock, Adaptive, Performance and Max. Open the profile name above the power graph for Chill 4°, Chill 8° and custom curves. Stock keeps the original Auto profile ID. Selecting Stock or Adaptive directly pauses enabled app rules until you choose **Resume rules**, even across relaunches. A rule that selects either profile still ends normally when you leave that app.
+Click Chill for Stock, Adaptive, Performance and Max. Use the **Fan profile** menu below the graph for Chill 4°, Chill 8°, custom curves and **Return to Stock**. Stock keeps the original Auto profile ID. Selecting Stock or Adaptive directly pauses enabled app rules until you choose **Resume rules**, even across relaunches. A rule that selects either profile still ends normally when you leave that app.
 
-**Adaptive** leaves macOS in charge of the fans. When the Mac power reading is available, Chill starts with a **10 W estimated light-use baseline**. Actual light-use power varies with the Mac and its settings. Chill learns from stable, cool periods lasting at least a minute and saves only a power value, CPU temperature and date locally for each of battery, charging and plugged-in use. It ignores saved baselines older than 30 days. Without battery telemetry, it uses a separate session baseline for the SMC estimate.
+**Adaptive** starts on macOS Auto. It checks the latest CPU and GPU temperatures on each poll, even when power data is missing or slow to refresh. The popup flags heat at 95°C immediately or at 85°C across at least three polls spanning four seconds. These are Chill's response settings. The temperature tiles are smoothed, so a brief peak can trigger the indicator before it appears on a tile.
 
-Adaptive compares distinct readings from the last ten seconds with the baseline, using the latest reading when macOS refreshes more slowly. A steady high draw can register even when Chill starts under load. A Performance suggestion requires sustained extra power **and** rising CPU temperature. Repeated copies of one snapshot cannot establish a trend. Sleep, source changes and missing readings interrupt the trend. Low Power Mode suppresses the suggestion. Adaptive never sets fan targets or sends alerts.
+Turn on **Auto Boost** in Adaptive to temporarily use the Performance curve at those temperatures. This requests each fan's reported maximum. Chill requests macOS Auto again after 20 seconds below 78°C or 45 seconds below 85°C. The switch stays armed for another hot spell until you switch it off, leave Adaptive, sleep or quit.
+
+Boost requires acknowledged Auto, a valid CPU temperature, a reported fan count of one or two, and current speed and maximum readings for every fan. If a required reading disappears during boost, the fan limits change, a command fails or the helper times out after six seconds, Chill requests Auto and disables boost. Check **Settings → Diagnostics** if Auto is unconfirmed. Power readings never trigger boost, and boost leaves macOS energy settings alone.
+
+Adaptive separately compares recent Mac power with a **10 W estimated light-use baseline**. Actual light-use power varies with the Mac and its settings. Chill learns from stable, cool periods lasting at least a minute and saves only a power value, CPU temperature and date locally for each of battery, charging and plugged-in use. It ignores saved baselines older than 30 days. Without battery telemetry, it uses a separate session baseline for the SMC estimate. Hover over the Adaptive status to see the comparison.
 
 Leaving a manual profile requests macOS Auto through the existing helper. The status reports the helper's acknowledgement. It cannot independently verify hardware mode. If the release is unconfirmed, check **Settings → Diagnostics**.
 
 ## Power and battery
 
-Chill reads battery telemetry on its sensor poll and shares the result between Adaptive and the graph. The age beside the CPU temperature shows when macOS last updated the battery reading, where available. The graph splits charger input between the battery and the Mac. When unplugged, the battery supplies the Mac's measured load. The Mac total includes the display and processors. Missing or inconsistent measurements leave the split unavailable. The SMC wattage estimate is sampled separately and may differ.
+Chill reads battery telemetry on its sensor poll and shares the result between Adaptive and the graph. The age beside **Power flow** shows when macOS last updated the battery reading, where available. The graph splits charger input between the battery and the Mac. When unplugged, the battery supplies the Mac's measured load. The Mac total includes the display and processors. Missing or inconsistent measurements leave the split unavailable. The SMC wattage estimate is sampled separately and may differ.
 
 Chill checks for optional CPU and GPU energy counters using the system IOReport library when fresh battery telemetry arrives. It reuses the matched result between popup openings. Component watts are interval estimates. **Other** is the Mac total minus available estimates and includes the display and any unmeasured components. If counters stall, are missing, or do not fit a fresh Mac total, Chill omits the affected breakdown. On Macs that cache battery telemetry, the breakdown may take until the next update to appear.
 
-**Using Significant Energy** shows up to three running apps and their estimated CPU power. Chill groups helper processes under the nearest app and lists an app after two consecutive two-second samples at or above 1 W each. This is Chill’s own threshold. GPU and display power are outside this estimate. App samples stay in memory and are discarded when you collapse the section or close the popup. Missing counters are reported as unavailable.
+**Using Significant Energy** shows up to three of your apps or processes and their estimated CPU power. Chill groups helpers under the nearest regular app and lists standalone jobs individually. Each entry must reach 1 W for two consecutive two-second intervals. Other users' jobs, unreadable counters, GPU and display power are outside this estimate. Samples stay in memory and are discarded when you collapse the section or close the popup. Chill reads process names without command lines or arguments.
 
 Open **Energy modes** and choose **On Battery** or **On Charger** to edit one [macOS energy mode](https://support.apple.com/en-euro/101613). Battery Saver selects Low Power, Adaptive selects Automatic, and Full Power selects High Power where supported. macOS switches between the saved settings when you plug or unplug the charger. Changes require **Apply** and macOS administrator authorization. Chill checks the saved mode after the request. The settings persist after Chill quits and can also be changed in System Settings. Fan profiles never change energy settings.
 

@@ -15,15 +15,10 @@ struct PopoverView: View {
         VStack(spacing: 14) {
             header
             powerFlowCard
-            SignificantEnergyView()
-            if !sensorManager.isFanless {
-                ProfilePillRow(profileEngine: profileEngine, compact: true)
-            }
-            sensorRow
+            if !sensorManager.isFanless { profileControls }
             bottomRow
         }
         .padding(16)
-        .fontDesign(.rounded)
         .frame(width: 388)
         .fixedSize(horizontal: false, vertical: true)
         .background(backgroundLayer)
@@ -32,27 +27,16 @@ struct PopoverView: View {
     // MARK: - Pieces
 
     private var backgroundLayer: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        let dark = scheme == .dark
-        return GlassSurface(cornerRadius: 22, tint: dark ? Color(red: 0.025, green: 0.044, blue: 0.09).opacity(0.7) : .white.opacity(0.35))
-            .overlay {
-                ZStack {
-                    RadialGradient(colors: [.blue.opacity(dark ? 0.30 : 0.12), .clear],
-                                   center: .topLeading, startRadius: 0, endRadius: 275)
-                    RadialGradient(colors: [.purple.opacity(dark ? 0.21 : 0.09), .clear],
-                                   center: .trailing, startRadius: 0, endRadius: 226)
-                    RadialGradient(colors: [.teal.opacity(dark ? 0.20 : 0.10), .clear],
-                                   center: .bottomLeading, startRadius: 0, endRadius: 212)
-                }
-                .clipShape(shape)
-                .allowsHitTesting(false)
-            }
+        GlassSurface(cornerRadius: 22, tint: scheme == .dark
+                     ? Color(red: 0.045, green: 0.065, blue: 0.095).opacity(0.78)
+                     : Color(red: 0.94, green: 0.96, blue: 0.99).opacity(0.80))
             .ignoresSafeArea()
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             BrandMark()
+            nowChip
             Spacer()
             if updateController.isUpdaterEnabled {
                 iconButton("arrow.down.circle", help: "Check for Updates") {
@@ -68,46 +52,80 @@ struct PopoverView: View {
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.primary)
                 .frame(width: 28, height: 28)
-                .background(Brand.raisedFill, in: Circle())
-                .overlay(Circle().strokeBorder(Brand.hairline, lineWidth: 1))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .accessibilityLabel(help)
         .help(help)
     }
 
     private var powerFlowCard: some View {
         GlassCard {
-            VStack(spacing: 10) {
-                HStack(spacing: 5) {
-                    if sensorManager.isFanless {
-                        Text("Power flow").font(Brand.cardTitleFont)
-                    } else {
-                        ProfileSwitcher(profileEngine: profileEngine, additionalProfiles:
-                            [.chill4, .chill8] + settingsStore.customProfiles)
-                            .frame(maxWidth: 202, alignment: .leading)
-                    }
-                    Spacer(minLength: 4)
+            VStack(spacing: 8) {
+                HStack {
+                    Text("Power flow").font(.system(size: 13, weight: .semibold))
+                    Spacer()
                     if let date = sensorManager.powerFlow?.updatedAt {
                         let age = max(0, Int(Date().timeIntervalSince(date)))
-                        Text(age < 2 ? "Just now" : "\(age)s ago")
-                            .font(.system(size: 11, design: .rounded)).monospacedDigit()
+                        Text(age < 2 ? "Just updated" : "Updated \(age)s ago")
+                            .font(.system(size: 11)).monospacedDigit()
                             .foregroundStyle(.secondary)
-                            .help("Age of the power reading reported by macOS")
+                            .help("When macOS last updated the battery reading")
                     }
-                    nowChip
                 }
                 LivePowerFlowView()
-                if profileEngine.ruleOverrideProfile != nil {
-                    Text(profileEngine.ruleDescription).font(Brand.labelFont).foregroundStyle(.secondary)
-                }
-                ActiveProfileStatus(showActions: true)
+                Divider()
+                SignificantEnergyView()
             }
         }
+    }
+
+    private var profileControls: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                ProfileSwitcher(profileEngine: profileEngine, additionalProfiles:
+                    [.chill4, .chill8] + settingsStore.customProfiles)
+                    .frame(maxWidth: 170, alignment: .leading)
+                Spacer(minLength: 0)
+                if fanController.hasAutoAcknowledgement {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle").foregroundStyle(Brand.calmText)
+                        Text("macOS Auto")
+                    }
+                    .fixedSize()
+                    .help(fanController.controlStatus)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(fanController.controlStatus)
+                } else {
+                    Text(fanController.controlStatus)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            ProfilePillRow(profileEngine: profileEngine, compact: true)
+            if profileEngine.activeProfile.isAdaptive {
+                AdaptiveSummary()
+            }
+            if profileEngine.rulesPaused || profileEngine.ruleOverrideProfile != nil {
+                HStack {
+                    Text(profileEngine.ruleDescription).lineLimit(1).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if profileEngine.rulesPaused {
+                        Button("Resume rules") { profileEngine.resumeRules() }
+                    } else {
+                        Button("Return to Stock") { profileEngine.switchProfile(.auto) }
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11))
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     private var nowChip: some View {
@@ -123,7 +141,7 @@ struct PopoverView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(Brand.raisedFill, in: Capsule())
+        .background(Brand.tierFill(for: sensorManager.displayedCPU), in: Capsule())
         .help("CPU temperature")
     }
 
@@ -138,7 +156,9 @@ struct PopoverView: View {
 
     private var bottomRow: some View {
         GlassCard {
-            VStack(spacing: 10) {
+            VStack(spacing: 11) {
+                sensorRow
+                Divider()
                 if !sensorManager.isFanless {
                     HStack(spacing: 12) {
                         FanReadout(fanIndex: 0, rpm: sensorManager.monitor.fan0, isManual: fanController.isManualMode)
@@ -147,10 +167,77 @@ struct PopoverView: View {
                         }
                     }
                     Divider()
+                } else {
+                    Text("No fans reported").font(Brand.labelFont).foregroundStyle(.secondary)
                 }
                 PowerBar()
             }
         }
+    }
+}
+
+private struct AdaptiveSummary: View {
+    @Environment(SensorManager.self) private var sensors
+    @Environment(FanController.self) private var controller
+    @Environment(ProfileEngine.self) private var engine
+
+    private var ready: Bool {
+        controller.hasAutoAcknowledgement && sensors.monitor.cpu != nil && sensors.monitor.confirmedFanLimits != nil
+    }
+
+    private var message: String {
+        let heat = sensors.adaptiveHeat
+        switch engine.boost {
+        case .starting: return "Requesting extra cooling…"
+        case .active: return heat.cooling ? "Cooling down · boost active" : "Performance cooling active"
+        case .failed: return "Boost stopped · check Diagnostics"
+        case .armed where !ready: return "Waiting for confirmed readings"
+        default: break
+        }
+        if heat.active {
+            if heat.cooling { return "Temperature easing" }
+            if !ready { return "High temperature · check Diagnostics" }
+            return engine.boost.enabled ? "High temperature · boost armed" : "High temperature · boost available"
+        }
+        let detector = sensors.adaptive
+        switch detector.state {
+        case .sustained:
+            if engine.boost.enabled { return "Sustained load · boost armed" }
+            return detector.message(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        case .unavailable, .learning: return detector.message(lowPower: false)
+        case .steady, .elevated:
+            guard let watts = detector.averageWatts, let baseline = detector.baselineWatts else {
+                return "Measuring power use…"
+            }
+            let delta = watts - baseline
+            let kind = detector.hasLearnedBaseline ? "learned" : detector.meter == .mac ? "est." : "session"
+            if abs(delta) < 1 { return "Near \(kind) baseline" }
+            let change = String(format: "%.1f W", abs(delta))
+            return "\(change) \(delta > 0 ? "above" : "below") \(kind) baseline"
+        }
+    }
+
+    var body: some View {
+        let heat = sensors.adaptiveHeat
+        let hot = heat.active && !heat.cooling
+        let details = [message, sensors.adaptive.comparison].compactMap { $0 }.joined(separator: "\n")
+        HStack(spacing: 6) {
+            Image(systemName: hot ? "thermometer.high" : "waveform.path.ecg")
+                .foregroundStyle(hot ? Brand.hotText : Brand.coolText)
+                .accessibilityHidden(true)
+            Text(message).monospacedDigit()
+                .foregroundStyle(hot ? Color.primary : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(details)
+                .accessibilityLabel(details)
+            Spacer(minLength: 0)
+            Toggle("Auto Boost", isOn: Binding(get: { engine.boost.enabled }, set: engine.setBoostEnabled))
+                .toggleStyle(.switch).controlSize(.small)
+                .fixedSize()
+                .disabled(!engine.boost.enabled && !ready)
+                .help("Use maximum Performance fan speeds at 95°C or after at least 4 seconds at 85°C. Returns to macOS Auto after cooling. Turns off when you leave Adaptive, sleep or quit.")
+        }
+        .font(.system(size: 12))
     }
 }
 
@@ -159,50 +246,13 @@ struct ActiveProfileStatus: View {
     @Environment(FanController.self) private var controller
     @Environment(ProfileEngine.self) private var engine
 
-    var showActions = false
-
     var body: some View {
         if sensors.isFanless {
             Text("No fans reported").font(Brand.labelFont).foregroundStyle(.secondary)
         } else {
-            HStack(spacing: 8) {
-                if showActions && controller.hasAutoAcknowledgement {
-                    Label("macOS Auto", systemImage: "checkmark.circle")
-                        .help(controller.controlStatus)
-                        .accessibilityLabel(controller.controlStatus)
-                } else {
-                    Text(controller.controlStatus)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if showActions {
-                    Spacer(minLength: 0)
-                    if engine.rulesPaused {
-                        Button("Resume rules") { engine.resumeRules() }
-                            .help("App rules are paused. Resume automatic profile switching.")
-                            .fixedSize()
-                    }
-                    if engine.activeProfile.id != FanProfile.auto.id || engine.ruleOverrideProfile != nil {
-                        Button("Return to Stock") { engine.switchProfile(.auto) }
-                            .help("Return fan control to macOS and pause app rules.")
-                            .fixedSize()
-                    }
-                }
-            }
-            .buttonStyle(.link)
-            .font(.system(size: 11, design: .rounded))
-            .foregroundStyle(.secondary)
+            Text(controller.controlStatus).font(Brand.labelFont).foregroundStyle(.secondary)
             if engine.activeProfile.isAdaptive {
-                let adaptive = sensors.adaptive
-                VStack(alignment: .leading, spacing: 2) {
-                    if let comparison = adaptive.comparison {
-                        Text(comparison).font(Brand.chipFont).monospacedDigit()
-                    }
-                    Text(adaptive.message(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled))
-                        .font(Brand.labelFont).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .help("Adaptive compares up to 10 seconds of Mac power with light use. It only suggests cooling and never changes fan speeds.")
+                AdaptiveSummary()
             }
         }
     }

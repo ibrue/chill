@@ -249,6 +249,8 @@ private final class MockSMCBridge: SMCBridgeAccess {
 }
 
 private final class MockFanController: FanControlling {
+    var hasAutoAcknowledgement = true
+    var isHelperConnected = true
     var activeProfileName = "Auto"
     var targets: [Float] = []
     var targetsByFan: [Int: [Float]] = [:]

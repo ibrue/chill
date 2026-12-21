@@ -3,7 +3,6 @@ import Foundation
 /// Only the current user's processes. No command lines, paths or arguments.
 enum AppEnergyReader {
     static func read(apps: Set<pid_t>) async -> [pid_t: AppEnergy.Counter] {
-        guard !apps.isEmpty else { return [:] }
         let uid = getuid()
         let filter = UInt32(PROC_UID_ONLY)
         let bytes = proc_listpids(filter, uid, nil, 0)
@@ -15,7 +14,7 @@ enum AppEnergyReader {
         }
         guard used > 0 else { return [:] }
         var parents: [pid_t: pid_t] = [:]
-        for pid in pids.prefix(Int(used) / stride) where pid > 0 {
+        for pid in pids.prefix(Int(used) / stride) where pid > 1 {
             if Task.isCancelled { return [:] }
             var info = proc_bsdshortinfo()
             let size = Int32(MemoryLayout.size(ofValue: info))

@@ -2,6 +2,8 @@
 import Foundation
 
 private final class FakeController: FanControlling {
+    var hasAutoAcknowledgement = true
+    var isHelperConnected = true
     var activeProfileName = ""
     var targets: [Float] = []
     var releases = 0
@@ -55,6 +57,9 @@ struct AdaptiveTests {
         testComponents()
         testAppEnergy()
         testProfiles()
+        testHeatResponse()
+        testBoost()
+        testBoostTimeouts()
         testFreshness()
         testEnergy()
         print("Adaptive, profiles, preferences, power flow and energy mode tests passed")
@@ -137,7 +142,7 @@ struct AdaptiveTests {
             lost.sample(38, 70)
             precondition(lost.detector.state == .learning)
         }
-        print("Replay: 0 suggestions for idle, bursts, brightness, temperature alone or flat heat. 1 for a build with a long export and brief pauses.")
+        print("Power trend tests passed for idle, bursts, flat heat, brightness and sustained work")
     }
 
     static func testMacBaseline() {
@@ -269,9 +274,11 @@ struct AdaptiveTests {
     }
 
     static func testAppEnergy() {
-        // Child helpers count toward the nearest app. Ignore detached processes.
-        let parents: [pid_t: pid_t] = [1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 7, 7: 6]
-        precondition(AppEnergy.owners(parents: parents, apps: [1, 4]) == [1: 1, 2: 1, 3: 1, 4: 4, 5: 4])
+        // Attribute helpers to the nearest app. Standalone processes stay visible.
+        let parents: [pid_t: pid_t] = [1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 7, 7: 6, 8: 0]
+        precondition(AppEnergy.owners(parents: parents, apps: [1, 4]) ==
+                     [1: 1, 2: 1, 3: 1, 4: 4, 5: 4, 6: 6, 7: 7, 8: 8])
+        precondition(AppEnergy.owners(parents: [8: 1], apps: []) == [8: 8])
         var monitor = AppEnergy()
         var now = Date(timeIntervalSince1970: 1_700_000_000)
         typealias Counter = AppEnergy.Counter
@@ -359,6 +366,173 @@ struct AdaptiveTests {
         engine.switchProfile(.maximum)
         tick()
         precondition(controller.targets.count == 6)
+    }
+
+    static func testHeatResponse() {
+        let sensors = SensorManager()
+        var now = Date(timeIntervalSince1970: 0)
+        func sample(_ cpu: Float?, _ gpu: Float? = nil, gap: Double = 2) -> Bool {
+            var raw: [String: Float] = [:]
+            raw[SMCKey.cpuComplex] = cpu
+            raw[SMCKey.gpuDie] = gpu
+            now.addTimeInterval(gap)
+            sensors.recordMonitoring(raw, source: .unknown, at: now)
+            return sensors.adaptiveHeat.active
+        }
+        precondition(!sample(94) && !sample(70))
+        precondition(!sample(85) && !sample(85) && sample(85))
+        precondition(sensors.adaptive.state == .unavailable) // No wattage needed
+        for _ in 0..<10 { precondition(sample(77)) }
+        precondition(sample(78) && sample(77)) // cool period interrupted
+        for _ in 0..<9 { precondition(sample(77)) }
+        precondition(!sample(77))
+        precondition(sample(95))
+        for _ in 0...22 { precondition(sample(82)) }
+        precondition(!sample(82)) // warm plateau ends the boost too
+        precondition(sample(107, 98))
+        precondition(!sample(.nan, 126))
+        precondition(sample(55, 95))
+        precondition(!sample(85, gap: 6))
+        precondition(!sample(85, gap: 0) && !sample(85))
+        precondition(sample(85))
+        sensors.didWake()
+        precondition(!sensors.adaptiveHeat.active && !sample(nil, nil))
+        precondition(sample(nil, 100)) // advice even without CPU
+        precondition(!sample(65, gap: -1))
+    }
+
+    static func testBoost() {
+        let sensors = SensorManager()
+        let engine = ProfileEngine()
+        let controller = FakeController()
+        let applier = ProfileApplier(sensorManager: sensors, profileEngine: engine, fanController: controller)
+        applier.start()
+        let hot: [String: Float] = ["Tp09": 107, "Tg05": 98, "FNum": 2, "F0Ac": 4100,
+                                    "F1Ac": 4428, "F0Mx": 7200, "F1Mx": 6800]
+        var now = Date(timeIntervalSince1970: 0)
+        func poll(_ raw: [String: Float]) {
+            now.addTimeInterval(2)
+            sensors.recordMonitoring(raw, source: .unknown, at: now)
+            NotificationCenter.default.post(name: .chillSensorReadingsDidUpdate, object: sensors)
+        }
+        poll(hot)
+        engine.switchProfile(.adaptive)
+        poll(hot)
+        precondition(controller.targets.isEmpty && controller.releases == 1)
+        engine.setBoostEnabled(true)
+        precondition(controller.targets.isEmpty) // wait for a fresh poll
+        for key in ["FNum", "F0Ac", "F1Ac", "F0Mx", "F1Mx", "Tp09"] {
+            var missing = hot
+            missing[key] = nil
+            poll(missing)
+        }
+        for (key, value): (String, Float) in [("FNum", 0), ("FNum", 1), ("FNum", 3), ("FNum", 1.5),
+                                              ("F0Mx", .nan), ("F1Mx", 0), ("F0Ac", -1), ("F1Ac", 9000)] {
+            var invalid = hot
+            invalid[key] = value
+            poll(invalid)
+        }
+        controller.hasAutoAcknowledgement = false
+        poll(hot)
+        controller.hasAutoAcknowledgement = true
+        precondition(controller.targets.isEmpty)
+        poll(hot)
+        poll(hot)
+        precondition(controller.targets == [7200, 6800] && engine.boost == .active)
+        var cool = hot
+        cool["Tp09"] = 65
+        cool["Tg05"] = 66
+        for _ in 0..<10 { poll(cool) }
+        precondition(controller.releases == 1)
+        poll(cool)
+        precondition(engine.boost == .armed && controller.releases == 2)
+        var gpu = cool
+        gpu["Tg05"] = 96
+        poll(gpu)
+        gpu["Tg05"] = nil
+        poll(gpu)
+        precondition(engine.boost == .failed && controller.releases == 3)
+        poll(hot)
+        precondition(controller.targets.count == 4) // no retry after dropout
+        engine.setBoostEnabled(true)
+        poll(hot)
+        engine.setBoostEnabled(false)
+        precondition(engine.boost == .off && controller.releases == 4)
+        controller.deferReplies = true
+        engine.setBoostEnabled(true)
+        poll(hot)
+        precondition(engine.boost == .starting)
+        controller.replies.removeFirst()(false)
+        precondition(engine.boost == .failed && controller.releases == 5)
+        controller.replies.removeFirst()(true)
+        poll(hot)
+        precondition(controller.targets.count == 8 && engine.boost == .failed)
+        engine.setBoostEnabled(true)
+        poll(hot)
+        engine.switchProfile(.auto)
+        controller.replies.forEach { $0(true) }
+        poll(hot)
+        precondition(engine.boost == .off && controller.releases == 6 && controller.targets.count == 10)
+        controller.deferReplies = false
+        engine.switchProfile(.adaptive)
+        poll(hot)
+        precondition(controller.targets.count == 10)
+        engine.setBoostEnabled(true)
+        poll(["Tp09": 99, "FNum": 1, "F0Ac": 0, "F0Mx": 5600])
+        precondition(controller.targets.last == 5600 && engine.boost == .active)
+        sensors.didWake()
+        precondition(engine.boost == .failed && controller.releases == 7)
+        engine.setBoostEnabled(true)
+        poll(hot)
+        controller.isHelperConnected = false
+        poll(hot)
+        precondition(engine.boost == .failed && controller.releases == 8)
+        controller.isHelperConnected = true
+        engine.setBoostEnabled(true)
+        poll(hot)
+        var changed = hot
+        changed["F1Mx"] = 7000
+        poll(changed)
+        precondition(controller.releases == 9 && engine.boost == .failed)
+        engine.setBoostEnabled(true)
+        poll(hot)
+        sensors.invalidateMonitoring(at: now)
+        precondition(controller.releases == 10 && engine.boost == .failed)
+        engine.setBoostEnabled(true)
+        for _ in 0..<2 { poll(["Tp09": 86, "FNum": 1, "F0Ac": 0, "F0Mx": 5600]) }
+        precondition(engine.boost == .armed)
+        poll(["Tp09": 86, "FNum": 1, "F0Ac": 0, "F0Mx": 5600])
+        precondition(engine.boost == .active)
+        applier.stop()
+        precondition(controller.releases == 11)
+        print("Adaptive heat and opt-in boost tests passed using a fake controller")
+    }
+
+    static func testBoostTimeouts() {
+        // Let the real main-queue deadlines run. No sensor timers or XPC.
+        let stalled = FakeController(), silent = FakeController()
+        silent.deferReplies = true
+        let appliers = [stalled, silent].map { controller in
+            let sensors = SensorManager()
+            let engine = ProfileEngine()
+            let applier = ProfileApplier(sensorManager: sensors, profileEngine: engine, fanController: controller)
+            applier.start()
+            engine.switchProfile(.adaptive)
+            engine.setBoostEnabled(true)
+            sensors.recordMonitoring(["Tp09": 107, "FNum": 1, "F0Ac": 0, "F0Mx": 6000],
+                                     source: .unknown, at: Date())
+            NotificationCenter.default.post(name: .chillSensorReadingsDidUpdate, object: sensors)
+            precondition(engine.boost == (controller.deferReplies ? .starting : .active))
+            return (applier, engine)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(6.5))
+        silent.replies.removeFirst()(true)
+        for (applier, engine) in appliers {
+            precondition(engine.boost == .failed)
+            applier.stop()
+        }
+        precondition(stalled.releases == 2 && silent.releases == 2)
+        print("Boost released on stalled polling and missing command acknowledgement")
     }
 
     static func testFreshness() {

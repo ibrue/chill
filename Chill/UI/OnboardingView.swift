@@ -209,7 +209,7 @@ struct OnboardingView: View {
 
     private static let descriptions: [String: String] = [
         "Stock": "Let macOS manage the fans.",
-        "Adaptive": "Suggest cooling after sustained load. Fans stay on Auto.",
+        "Adaptive": "Watch heat and power. Optional Auto Boost adds cooling when hot.",
         "Chill 4°": "Apple's curve, shifted 4°C earlier.",
         "Chill 8°": "Cooler still, shifted 8°C earlier.",
         "Performance": "Aggressive ramp for sustained loads.",

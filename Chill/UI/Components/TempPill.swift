@@ -15,8 +15,7 @@ struct TempPill: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 9)
-        .cardSurface(cornerRadius: 10, fill: Brand.tierFill(for: temp))
+        .padding(.vertical, 1)
         .accessibilityElement(children: .combine)
         .animation(.easeInOut(duration: 0.3), value: temp)
     }

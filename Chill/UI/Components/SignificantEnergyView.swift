@@ -5,25 +5,23 @@ struct SignificantEnergyView: View {
     @State private var state = AppEnergy.State.measuring
 
     var body: some View {
-        GlassCard(padding: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    HStack {
-                        Text("Using Significant Energy")
-                        Spacer()
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                    }
-                    .font(Brand.labelFont)
-                    .foregroundStyle(.secondary)
-                    .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                expanded.toggle()
+            } label: {
+                HStack {
+                    Text("Using Significant Energy")
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
                 }
-                .buttonStyle(.plain)
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                .help("Up to three apps using at least 1 W of CPU power for two consecutive samples. Includes child processes.")
-                if expanded { results }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .help("Up to three of your apps or processes using at least 1 W of CPU power for two consecutive samples. Excludes GPU and display power.")
+            if expanded { results }
         }
         .task(id: expanded) {
             state = .measuring
@@ -46,30 +44,39 @@ struct SignificantEnergyView: View {
         case .measuring:
             status("Measuring CPU power…")
         case .unavailable:
-            status("App energy readings unavailable")
+            status("CPU power readings unavailable")
         case .ready(let apps) where apps.isEmpty:
-            status("No sustained CPU use above 1 W")
+            status("No measured app or process sustained 1 W of CPU power")
         case .ready(let apps):
             ForEach(apps) { item in
-                if let app = NSRunningApplication(processIdentifier: item.id) {
-                    HStack(spacing: 8) {
-                        if let icon = app.icon {
-                            Image(nsImage: icon).resizable().scaledToFit().frame(width: 18, height: 18)
-                        }
-                        Text(app.localizedName ?? "App").font(Brand.chipFont).lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(String(format: "%.1f W CPU", item.watts))
-                            .font(Brand.labelFont).monospacedDigit().foregroundStyle(.secondary)
-                            .fixedSize()
+                let app = NSRunningApplication(processIdentifier: item.id)
+                HStack(spacing: 8) {
+                    if let icon = app?.icon {
+                        Image(nsImage: icon).resizable().scaledToFit().frame(width: 18, height: 18)
+                    } else {
+                        Image(systemName: "terminal").frame(width: 18, height: 18).foregroundStyle(.secondary)
                     }
-                    .frame(height: 20)
-                    .accessibilityElement(children: .combine)
+                    Text(app?.localizedName ?? processName(item.id))
+                        .font(.system(size: 12, weight: .medium)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(String(format: "%.1f W CPU", item.watts))
+                        .font(Brand.labelFont).monospacedDigit().foregroundStyle(.secondary)
+                        .fixedSize()
                 }
+                .frame(height: 20)
+                .accessibilityElement(children: .combine)
             }
         }
     }
 
+    // Resolve names only for visible rows. Never read arguments or paths.
+    private func processName(_ pid: pid_t) -> String {
+        var name = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &name, 256) > 0 else { return "Process \(pid)" }
+        return String(cString: name)
+    }
+
     private func status(_ text: String) -> some View {
-        Text(text).font(.system(size: 12, design: .rounded)).frame(height: 20)
+        Text(text).font(.system(size: 11)).foregroundStyle(.secondary).frame(height: 18)
     }
 }

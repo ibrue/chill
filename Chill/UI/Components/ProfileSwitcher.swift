@@ -5,15 +5,20 @@ struct ProfileSwitcher: View {
     var additionalProfiles: [FanProfile] = []
 
     var body: some View {
+        let quick = FanProfile.quickProfiles.contains { $0.id == profileEngine.activeProfile.id }
         Menu {
+            if profileEngine.activeProfile.id != FanProfile.auto.id || profileEngine.ruleOverrideProfile != nil {
+                Button("Return to Stock") { profileEngine.switchProfile(.auto) }
+            }
             Section("More profiles") {
                 ForEach(additionalProfiles) { profile in
                     Button(profile.name) { profileEngine.switchProfile(profile) }
                 }
             }
         } label: {
-            Text(profileEngine.activeProfile.name)
-                .font(.system(size: 14, weight: .medium, design: .rounded))
+            Text(quick ? "Fan profile" : profileEngine.activeProfile.name)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
                 .lineLimit(1).truncationMode(.tail)
         }
         .menuStyle(.borderlessButton)

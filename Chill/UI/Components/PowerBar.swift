@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// The footer repeats the Mac total, never adapter input or charging power.
 struct PowerBar: View {
-    @Environment(SensorManager.self) private var sensors
     @Environment(PowerMonitor.self) private var power
     @Environment(EnergyController.self) private var energy
     @State private var pending: EnergySettings.Choice?
@@ -11,13 +9,6 @@ struct PowerBar: View {
         VStack(spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "bolt.fill").foregroundStyle(Brand.warmText)
-                if let watts = sensors.powerFlow?.system ?? sensors.systemWatts.map(Double.init) {
-                    Text(String(format: "%.1f W", watts)).monospacedDigit()
-                        .help(sensors.powerFlow != nil ? "Mac power, excluding battery charging" : "SMC estimate")
-                } else {
-                    Text("—").foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 2)
                 modes
                 Spacer(minLength: 2)
                 if power.source == .unknown {
@@ -30,6 +21,7 @@ struct PowerBar: View {
                         .foregroundStyle(batteryColor)
                         .accessibilityLabel(power.isCharging ? "Charging" : "On battery")
                     Text("\(power.batteryPercent)%").monospacedDigit()
+                    if power.isCharging { Text("Charging").font(Brand.labelFont).foregroundStyle(.secondary) }
                 }
             }
             .font(.system(size: 13, weight: .medium, design: .rounded))

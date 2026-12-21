@@ -3,11 +3,32 @@ import Observation
 
 extension Notification.Name {
     static let chillActiveProfileDidChange = Notification.Name("com.chill.active-profile-did-change")
+    static let chillBoostDisabled = Notification.Name("com.chill.boost-disabled")
 }
 
 /// Manages fan profiles and target RPM computation
 @Observable
 final class ProfileEngine {
+    enum BoostState {
+        case off, armed, starting, active, failed
+        var enabled: Bool { self == .armed || self == .starting || self == .active }
+        var controlling: Bool { self == .starting || self == .active }
+    }
+
+    // Deliberately session-only. A rule, launch or re-selection never opts in.
+    private(set) var boost: BoostState = .off
+
+    func setBoostEnabled(_ enabled: Bool) {
+        guard activeProfile.isAdaptive, enabled != boost.enabled else { return }
+        boost = enabled ? .armed : .off
+        if !enabled { NotificationCenter.default.post(name: .chillBoostDisabled, object: self) }
+    }
+
+    func updateBoost(_ state: BoostState) {
+        guard activeProfile.isAdaptive, boost.enabled else { return }
+        boost = state
+    }
+
     private(set) var selectedProfile: FanProfile = .auto
     private var matchingProfile: FanProfile?
     private var matchingApp: String?
@@ -138,6 +159,7 @@ final class ProfileEngine {
 
     private func notifyIfActiveProfileChanged(from previousID: UUID) {
         guard activeProfile.id != previousID else { return }
+        boost = .off
         NotificationCenter.default.post(name: .chillActiveProfileDidChange, object: self)
     }
 }

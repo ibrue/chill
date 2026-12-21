@@ -334,7 +334,7 @@ private struct ProfilesSettingsPage: View {
                 }
             }
 
-            Text("Stock leaves cooling to macOS. Adaptive also watches power and CPU temperature and suggests Performance during sustained load. Neither uses an editable curve.")
+            Text("Stock leaves cooling to macOS. Adaptive watches CPU and GPU temperatures and power use. Turn on Auto Boost in the popup for temporary Performance cooling while Adaptive is selected.")
                 .font(.callout).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
                 ForEach(FanProfile.allBuiltIn.filter { !$0.usesAutomaticFanControl }) { profile in
@@ -505,7 +505,7 @@ private struct DiagnosticsSettingsPage: View {
 
                     HStack(spacing: 10) {
                         Button {
-                            let alreadyAutomatic = profileEngine.activeProfile.usesAutomaticFanControl
+                            let alreadyAutomatic = profileEngine.activeProfile.usesAutomaticFanControl && !profileEngine.boost.controlling
                             profileEngine.switchProfile(.auto)
                             // The applier handles manual → Stock. Allow an explicit
                             // recovery retry even if Stock was already selected.

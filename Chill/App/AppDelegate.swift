@@ -48,12 +48,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil
+        )
         profileApplier.start()
         startStatusUpdates()
 
         if !settingsStore.hasCompletedOnboarding {
             showOnboardingWindow()
         }
+    }
+
+    @objc private func willSleep(_ notification: Notification) {
+        if profileEngine.boost.enabled { profileEngine.setBoostEnabled(false) }
     }
 
     @objc private func didWake(_ notification: Notification) {
@@ -67,7 +74,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         statusUpdateWorkItem?.cancel()
         statusUpdateWorkItem = nil
         // Release fan control on quit so the helper doesn't pin manual mode.
-        profileApplier.stop()
+        profileApplier.stop(releasingOnQuit: true)
         let group = DispatchGroup()
         group.enter()
         fanController.setAutoMode { _ in group.leave() }

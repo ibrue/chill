@@ -35,6 +35,9 @@ struct AppEnergy {
                 queue.append(child)
             }
         }
+        // A job started outside a regular app can still be a large CPU load.
+        // Count it individually rather than assigning it to a system daemon.
+        for pid in parents.keys where result[pid] == nil { result[pid] = pid }
         return result
     }
 

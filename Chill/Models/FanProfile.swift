@@ -98,7 +98,7 @@ struct FanProfile: Codable, Identifiable, Hashable {
         )
     }
 
-    /// Uses the same system control as Stock. The detector only supplies text.
+    /// Starts in system control. Temporary cooling requires explicit opt-in.
     static var adaptive: FanProfile {
         FanProfile(id: BuiltInID.adaptive, name: "Adaptive", sfSymbol: "waveform.path.ecg",
                    curve: [], isBuiltIn: true)

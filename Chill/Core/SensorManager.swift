@@ -20,6 +20,7 @@ final class SensorManager {
     @ObservationIgnored private var lastSample: Date?
     @ObservationIgnored private var powerSource: () -> AdaptiveDetector.Source = { .unknown }
     @ObservationIgnored private var detector: AdaptiveDetector
+    @ObservationIgnored private var heat = AdaptiveHeat()
     @ObservationIgnored private var readFlow: (() async -> PowerFlow?)?
     @ObservationIgnored private var flowTask: Task<Void, Never>?
     @ObservationIgnored private var currentFlow: PowerFlow?
@@ -79,6 +80,7 @@ final class SensorManager {
     var systemWatts: Float? { monitor.watts }
     private(set) var powerRevision: UInt64 = 0
     var adaptive: AdaptiveDetector { _ = powerRevision; return detector }
+    var adaptiveHeat: AdaptiveHeat { observeRevision(); return heat }
     var powerFlow: PowerFlow? { _ = powerRevision; return currentFlow }
     var fanCount: Int {
         get { observeRevision(); return rawFanCount }
@@ -161,6 +163,7 @@ final class SensorManager {
     func recordMonitoring(_ readings: [String: Float], source: AdaptiveDetector.Source, at date: Date,
                           flow: PowerFlow? = nil) {
         snapshot = MonitorSnapshot(readings)
+        heat.record(snapshot, at: date)
         recent.record(readings, snapshot: snapshot, at: date)
         lastSample = date
         if readFlow != nil {
@@ -176,7 +179,7 @@ final class SensorManager {
         if uiUpdatesEnabled { powerRevision &+= 1 }
     }
 
-    /// Invalidate only the display and advisory inputs. Never generate a curve event.
+    /// Invalidate stale readings and cancel any boost without evaluating a curve.
     func didWake() {
         wakeGeneration &+= 1
         invalidateMonitoring()
@@ -185,6 +188,7 @@ final class SensorManager {
     func invalidateMonitoring(at date: Date = Date()) {
         flowTask?.cancel()
         snapshot = MonitorSnapshot()
+        heat = AdaptiveHeat()
         recent.record([:], snapshot: snapshot, at: date)
         lastSample = nil
         recordPower(nil, source: .unknown, at: date)

@@ -1,165 +1,162 @@
 import SwiftUI
 
-/// The first split uses a single battery snapshot. A second, optional split
-/// estimates component draw from energy counters over the last poll interval.
+/// The amount and its label stay together. Only the space *between* columns
+/// is used for the ribbons, including when a component is just a few mW.
 struct PowerFlowView: View {
     let flow: PowerFlow
-    private var split: ComponentEnergy.Split? { flow.components }
 
     private var charging: Bool { flow.input > 0 && flow.battery > 0 }
     private var assisted: Bool { flow.input > 0 && flow.battery < 0 }
-    @Environment(\.colorScheme) private var scheme
+    private var components: [FlowReading] {
+        guard let split = flow.components else { return [] }
+        return [
+            split.cpu.map { FlowReading("CPU", "cpu", $0, .purple) },
+            split.gpu.map { FlowReading("GPU", "memorychip", $0, Brand.warmText) },
+            split.other > 0 ? FlowReading("Other", "ellipsis", split.other, Brand.coolText) : nil
+        ].compactMap { $0 }
+    }
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let left: CGFloat = assisted ? 38 : 50
-            let center: CGFloat = assisted ? 52 : 38
-            let detail: CGFloat = split == nil ? 0 : 144
-            let span = width - left - center - detail - 8
-            let source = FlowBand(y: 14, height: 88)
-            let ratio = abs(flow.battery) / (abs(flow.battery) + (assisted ? flow.input : flow.system))
-            let battery = FlowBand(y: 3, height: min(64, max(24, 88 * ratio)))
-            let lower = FlowBand(y: battery.end + 20, height: 88 - battery.height)
-            let mac = charging ? lower : source
-
-            if assisted {
-                node("Battery", "battery.75", Brand.calmText, battery, left)
-                node("Charger", "powerplug.fill", Brand.warmText, lower, left)
+        let battery = FlowReading("Battery", "battery.100", abs(flow.battery), Brand.calmText)
+        let charger = FlowReading("Charger", "powerplug.fill", flow.input, Brand.warmText)
+        let mac = FlowReading("Mac", "laptopcomputer", flow.system, Brand.coolText)
+        let inputs = assisted ? [battery, charger] : [flow.input > 0 ? charger : battery]
+        let outputs = charging ? [battery, mac] : [mac]
+        let parts = components
+        let scale = (parts.count == 3 ? 34.0 : 44.0) / max(flow.input, flow.system)
+        HStack(spacing: 6) {
+            if assisted || charging {
+                column(inputs)
+                FlowWaves(branches: assisted ? inputs : outputs, start: 0.5, scale: scale,
+                          sourceColor: assisted ? Brand.primary : Brand.warm, reversed: assisted)
             } else {
-                let plugged = flow.input > 0
-                node(plugged ? "Charger" : "Battery", plugged ? "powerplug.fill" : "battery.75",
-                     plugged ? Brand.warmText : Brand.calmText, source, left, value: plugged ? flow.input : nil)
+                // A single source supplies the entire Mac. Show that value once.
+                let source = flow.input > 0 ? charger : battery
+                VStack(spacing: 5) {
+                    Image(systemName: source.icon).font(.system(size: 16)).foregroundStyle(source.color)
+                    Text(source.name).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                }
+                .frame(width: 65)
+                HStack(spacing: -5) {
+                    Capsule().fill(LinearGradient(colors: [source.color, Brand.coolText],
+                                                   startPoint: .leading, endPoint: .trailing)).frame(height: 2)
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Brand.coolText)
+                }
             }
-
-            if charging || assisted {
-                let runs = [FlowBranch(value: abs(flow.battery), band: battery, tint: Brand.calm),
-                            FlowBranch(value: assisted ? flow.input : flow.system, band: lower,
-                                       tint: assisted ? Brand.warm : Brand.primary)]
-                waves(from: source, to: runs, width: span, merge: assisted)
-                    .offset(x: left + 4)
-            } else {
-                waves(from: source, to: [FlowBranch(value: flow.system, band: source, tint: Brand.primary)],
-                      width: span).offset(x: left + 4)
-            }
-
-            let x = left + span + 8
-            if charging {
-                node("Battery", "battery.100", Brand.calmText, battery, center).offset(x: x)
-            }
-            node("Mac", "laptopcomputer", Brand.coolText, mac, center, value: assisted ? flow.system : nil)
-                .offset(x: x)
-            if let split {
-                components(split, from: mac).offset(x: x + center + 4)
+            column(outputs)
+            if !parts.isEmpty {
+                FlowWaves(branches: parts, start: charging ? 0.75 : 0.5, scale: scale, sourceColor: Brand.primary)
+                column(parts, width: 56)
             }
         }
-        .frame(height: 124)
-        .font(.system(size: 11, design: .rounded))
+        .frame(height: parts.isEmpty && !charging && !assisted ? 68 : 120)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Power flow")
         .accessibilityValue(description)
         .help(description)
     }
 
+    private func column(_ rows: [FlowReading], width: CGFloat = 65) -> some View {
+        VStack(spacing: 0) {
+            ForEach(rows, id: \.name) { row in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        Image(systemName: row.icon)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(row.color)
+                        Text(row.name)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(number(row.watts))
+                            .font(.system(size: 16, weight: .medium))
+                            .monospacedDigit()
+                        Text("W").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.82)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }
+        }
+        .frame(width: width)
+    }
+
+    private func number(_ value: Double) -> String {
+        if value > 0 && value < 0.01 { return "<0.01" }
+        return String(format: value < 10 ? "%.2f" : "%.1f", value)
+    }
+
     private var description: String {
-        var text = flow.input > 0 ? "Charger \(watts(flow.input)). " : ""
-        text += "Battery \(flow.battery < 0 ? "supplying" : "receiving") \(watts(abs(flow.battery))). Mac \(watts(flow.system))."
-        if let split {
+        var text = flow.input > 0 ? "Charger \(number(flow.input)) W. " : ""
+        if flow.battery != 0 {
+            text += "Battery \(flow.battery < 0 ? "supplying" : "receiving") \(number(abs(flow.battery))) W. "
+        }
+        text += "Mac \(number(flow.system)) W."
+        if let split = flow.components {
             text += " Estimated over the last interval."
-            if let cpu = split.cpu { text += " CPU \(watts(cpu))." }
-            if let gpu = split.gpu { text += " GPU \(watts(gpu))." }
-            text += " Other \(watts(split.other)) includes the display and all remaining loads."
+            if let cpu = split.cpu { text += " CPU \(number(cpu)) W." }
+            if let gpu = split.gpu { text += " GPU \(number(gpu)) W." }
+            text += " Other \(number(split.other)) W includes the display and all remaining loads."
         }
         return text
     }
+}
 
-    private func watts(_ value: Double) -> String {
-        if value > 0, value < 0.01 { return "<0.01 W" }
-        return String(format: value < 10 ? "%.2f W" : "%.1f W", value)
+private struct FlowReading {
+    let name: String
+    let icon: String
+    let watts: Double
+    let color: Color
+
+    init(_ name: String, _ icon: String, _ watts: Double, _ color: Color) {
+        self.name = name
+        self.icon = icon
+        self.watts = watts
+        self.color = color
     }
+}
 
-    private func node(_ name: String, _ icon: String, _ tint: Color, _ band: FlowBand, _ width: CGFloat,
-                      value: Double? = nil) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(tint)
-            if let value { reading(value).padding(.horizontal, 1) }
-        }
-        .frame(width: width, height: band.height)
-        .cardSurface(cornerRadius: 9, fill: Brand.raisedFill)
-        .position(x: width / 2, y: band.mid)
-        .help(name)
-    }
+/// Both forks use the same power scale. Leave a hairline for very small
+/// positive readings and cap the width to fit the shortest destination row.
+private struct FlowWaves: View {
+    let branches: [FlowReading]
+    let start: CGFloat
+    let scale: CGFloat
+    let sourceColor: Color
+    var reversed = false
+    @Environment(\.colorScheme) private var scheme
 
-    private func reading(_ value: Double) -> some View {
-        Text(watts(value))
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
-            .monospacedDigit()
-            .lineLimit(1).minimumScaleFactor(0.85)
-            .shadow(color: scheme == .dark ? .black.opacity(0.65) : .white, radius: 2)
-    }
-
-    private func components(_ split: ComponentEnergy.Split, from mac: FlowBand) -> some View {
-        let rows: [(String, Double, Color)] =
-            [("CPU", split.cpu, Color.purple), ("GPU", split.gpu, Brand.warm),
-             ("Other", split.other, Brand.secondary)].compactMap { name, value, tint in
-                guard let value, value > 0 else { return nil }
-                return (name, value, tint)
+    var body: some View {
+        GeometryReader { proxy in
+            let h = proxy.size.height
+            let step = h / CGFloat(branches.count)
+            let widths = branches.map { max(2, scale * $0.watts) }
+            let top = start * h - widths.reduce(0, +) / 2
+            let starts = widths.indices.map { i in
+                FlowBand(y: top + widths.prefix(i).reduce(0, +), height: widths[i])
             }
-        // Reserve readable end labels even for a very small share of the total.
-        let free = 122 - CGFloat(rows.count) * 22 - CGFloat(rows.count - 1) * 9
-        let destinations = rows.indices.map { i in
-            let fraction = rows[i].1 / flow.system
-            let before = rows.prefix(i).reduce(0) { $0 + $1.1 } / flow.system
-            return FlowBand(y: 1 + 31 * CGFloat(i) + free * before, height: 22 + free * fraction)
-        }
-        let runs = rows.indices.map { i in
-            let dest = destinations[i]
-            let thickness = min(dest.height, max(2, 86 * rows[i].1 / flow.system))
-            return FlowBranch(value: rows[i].1, band: FlowBand(y: dest.mid - thickness / 2, height: thickness),
-                              tint: rows[i].2)
-        }
-        return ZStack(alignment: .topLeading) {
-            waves(from: mac, to: runs, width: 96)
-            ForEach(rows.indices, id: \.self) { i in
-                Text(rows[i].0)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .frame(width: 40, height: destinations[i].height)
-                    .cardSurface(cornerRadius: 9, fill: Brand.raisedFill)
-                    .position(x: 120, y: destinations[i].mid)
+            let ends = widths.indices.map { i in
+                FlowBand(y: step * (CGFloat(i) + 0.5) - widths[i] / 2, height: widths[i])
             }
-        }
-        .frame(width: 140, height: 124)
-    }
-
-    private func waves(from source: FlowBand, to branches: [FlowBranch], width: CGFloat,
-                       merge: Bool = false) -> some View {
-        let total = branches.reduce(0) { $0 + $1.value }
-        let starts = branches.indices.map { i in
-            let above = branches.prefix(i).reduce(0) { $0 + $1.value }
-            return FlowBand(y: source.y + source.height * above / total,
-                            height: source.height * branches[i].value / total)
-        }
-        let shape = PowerFork(starts: starts, ends: branches.map(\.band))
-        let stops = branches.map { Gradient.Stop(color: $0.tint, location: $0.band.mid / 124) }
-        let edge = scheme == .dark ? Color.white : Color.black
-        return ZStack(alignment: .topLeading) {
-            shape.fill(Brand.raisedFill)
+            let shape = PowerFork(starts: starts, ends: ends)
+            let stops = branches.indices.map { i in
+                Gradient.Stop(color: branches[i].color, location: ends[i].mid / h)
+            }
+            let dark = scheme == .dark
+            shape.fill(sourceColor.opacity(dark ? 0.38 : 0.36))
                 .overlay {
                     LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
-                        .mask(LinearGradient(colors: [.black.opacity(0.06), .black.opacity(0.40)],
+                        .mask(LinearGradient(colors: [.clear, .black.opacity(dark ? 0.82 : 0.60)],
                                              startPoint: .leading, endPoint: .trailing))
                         .clipShape(shape)
                 }
-                .overlay(shape.stroke(edge.opacity(scheme == .dark ? 0.43 : 0.18),
+                .overlay(shape.stroke(.white.opacity(dark ? 0.22 : 0.5),
                                       style: StrokeStyle(lineWidth: 0.75, lineJoin: .round)))
-                .scaleEffect(x: merge ? -1 : 1, y: 1)
-            ForEach(branches.indices, id: \.self) { i in
-                reading(branches[i].value)
-                    .position(x: width * (width > 150 ? 0.5 : merge ? 0.39 : 0.61),
-                              y: starts[i].mid * 0.34 + branches[i].band.mid * 0.66)
-            }
+                .scaleEffect(x: reversed ? -1 : 1, y: 1)
         }
-        .frame(width: width, height: 124)
+        .accessibilityHidden(true)
     }
 }
 
@@ -168,12 +165,6 @@ private struct FlowBand {
     let height: CGFloat
     var mid: CGFloat { y + height / 2 }
     var end: CGFloat { y + height }
-}
-
-private struct FlowBranch {
-    let value: Double
-    let band: FlowBand
-    let tint: Color
 }
 
 /// A single outline avoids seams at the fork. Each branch shares a tangent
@@ -186,7 +177,7 @@ private struct PowerFork: Shape {
         var path = Path()
         guard let top = starts.first?.y, let bottom = starts.last?.end else { return path }
         let w = rect.width
-        let r: CGFloat = 4
+        let r = min(3, (bottom - top) / 2)
         let fork = w * 0.18
         path.move(to: CGPoint(x: 0, y: top + r))
         path.addQuadCurve(to: CGPoint(x: r, y: top), control: CGPoint(x: 0, y: top))

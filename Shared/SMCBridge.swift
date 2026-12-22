@@ -29,8 +29,7 @@ struct SMCParamStruct {
          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 
     func getBytesArray() -> [UInt8] {
-        let mirror = Mirror(reflecting: bytes)
-        return mirror.children.compactMap { $0.value as? UInt8 }
+        withUnsafeBytes(of: bytes) { Array($0) }
     }
 
     mutating func setBytesArray(_ data: [UInt8]) {

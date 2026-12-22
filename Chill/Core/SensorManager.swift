@@ -17,7 +17,7 @@ extension FanController: SensorReadingProvider {}
 /// The two-second control deadline is independent of popup visibility.
 /// Insert display-only reads between deadlines without moving the next one.
 struct SensorCadence {
-    static let popup: TimeInterval = 0.5
+    static let popup: TimeInterval = 1
     static let background: TimeInterval = 2
     private(set) var controlDue: TimeInterval
 
@@ -58,9 +58,12 @@ final class SensorManager {
     @ObservationIgnored private var powerSource: () -> AdaptiveDetector.Source = { .unknown }
     @ObservationIgnored private var detector: AdaptiveDetector
     @ObservationIgnored private var heat = AdaptiveHeat()
-    @ObservationIgnored private var readFlow: (() async -> PowerSample?)?
+    @ObservationIgnored private var readFlow: ((_ components: Bool) async -> PowerSample?)?
     @ObservationIgnored private var flowTask: Task<Void, Never>?
     @ObservationIgnored private var currentFlow: PowerSample?
+    @ObservationIgnored private var display = PowerDisplay()
+    /// Measure once at launch so the first popup opens with a complete graph.
+    @ObservationIgnored private var warmupReads = 2
     @ObservationIgnored private var uiUpdatesEnabled = false
 
     // MARK: - Published Values
@@ -119,6 +122,7 @@ final class SensorManager {
     var adaptive: AdaptiveDetector { _ = powerRevision; return detector }
     var adaptiveHeat: AdaptiveHeat { observeRevision(); return heat }
     var powerSample: PowerSample? { _ = powerRevision; return currentFlow }
+    var powerDisplay: PowerDisplay { _ = powerRevision; return display }
     var powerFlow: PowerFlow? { powerSample?.snapshot }
     var fanCount: Int {
         get { observeRevision(); return rawFanCount }
@@ -176,7 +180,7 @@ final class SensorManager {
 
     /// Inject the FanController used for XPC-mediated SMC reads.
     /// Must be called once at startup before polling produces values.
-    func attach(fanController: SensorReadingProvider, readFlow: @escaping () async -> PowerSample?,
+    func attach(fanController: SensorReadingProvider, readFlow: @escaping (_ components: Bool) async -> PowerSample?,
                 powerSource: @escaping () -> AdaptiveDetector.Source) {
         self.readFlow = readFlow
         self.powerSource = powerSource
@@ -196,10 +200,15 @@ final class SensorManager {
             if popupVisible {
                 popupTemps = [SMCKey.cpuComplex: cpuTemp, SMCKey.gpuDie: gpuTemp,
                               SMCKey.keyboardTemp: keyboardTemp, SMCKey.batteryTemp: batteryTemp]
+                display.open(at: Date())
             } else {
                 popupTemps.removeAll()
+                display.close()
             }
-            if timer != nil { schedulePoll() }
+            if timer != nil {
+                schedulePoll()
+                if popupVisible { startLivePower() }
+            }
         }
         guard uiUpdatesEnabled != enabled else { return }
         uiUpdatesEnabled = enabled
@@ -207,6 +216,16 @@ final class SensorManager {
         if enabled {
             powerRevision &+= 1
             publishRevision()
+        }
+    }
+
+    /// The counters need two readings. Take them right after opening instead
+    /// of waiting for the next two polls.
+    private func startLivePower() {
+        refreshPower(source: powerSource(), at: Date(), displayOnly: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.popupVisible else { return }
+            self.refreshPower(source: self.powerSource(), at: Date(), displayOnly: true)
         }
     }
 
@@ -247,6 +266,7 @@ final class SensorManager {
     private func recordPower(_ flow: PowerSample?, source: AdaptiveDetector.Source, at date: Date,
                              controlSample: MonitorSnapshot? = nil) {
         currentFlow = flow
+        display.record(flow, at: Date())
         detector.record(controlSample ?? snapshot, source: source, at: date, flow: flow?.snapshot)
         if uiUpdatesEnabled { powerRevision &+= 1 }
     }
@@ -265,6 +285,7 @@ final class SensorManager {
         heat = AdaptiveHeat()
         recent.record([:], snapshot: snapshot, at: date)
         lastSample = nil
+        display.clear()
         recordPower(nil, source: .unknown, at: date)
         if uiUpdatesEnabled { publishRevision() }
         NotificationCenter.default.post(name: .chillMonitorUnavailable, object: self)
@@ -356,14 +377,17 @@ final class SensorManager {
         if displayOnly && flowTask != nil { return }
         flowTask?.cancel()
         let sample = snapshot
+        let components = popupVisible || warmupReads > 0
+        if warmupReads > 0 { warmupReads -= 1 }
         flowTask = Task { @MainActor [weak self, readFlow] in
-            let flow = await readFlow?()
+            let flow = await readFlow?(components)
             guard !Task.isCancelled, let self else { return }
             self.flowTask = nil
             let fresh = (0..<6).contains(Date().timeIntervalSince(date)) && source == self.powerSource()
             if displayOnly {
                 guard self.popupVisible else { return }
                 self.currentFlow = fresh ? flow : nil
+                self.display.record(self.currentFlow, at: Date())
                 self.powerRevision &+= 1
             } else {
                 self.recordPower(fresh ? flow : nil, source: fresh ? source : .unknown, at: date, controlSample: sample)

@@ -4,7 +4,7 @@
 
 See temperatures, fan speeds and power use from the menu bar. Leave cooling on macOS Auto, choose a fan curve or let Adaptive respond to sustained heat.
 
-[Download Chill 1.0.14 for macOS](https://github.com/ibrue/chill/releases/download/v1.0.14/Chill-v1.0.14.pkg) · [Homebrew](#install) · [Fan diagnostics](#one-click-developer-test)
+[Download Chill 1.0.15 for macOS](https://github.com/ibrue/chill/releases/download/v1.0.15/Chill-v1.0.15.pkg) · [Homebrew](#install) · [Fan diagnostics](#one-click-developer-test)
 
 <p>
   <img src="docs/power-flow.png" width="315" alt="Chill on battery showing live CPU and GPU power, top apps and fan controls">

@@ -955,23 +955,22 @@ struct AdaptiveTests {
         let settings = EnergySettings(custom: "Battery Power:\n powermode  1\nAC Power:\n powermode   0\n",
                                       capabilities: "lowpowermode\n highpowermode\n")
         precondition(settings.modes == [.battery: .saver, .adapter: .adaptive])
-        precondition(settings.command(for: .init(source: .battery, mode: .adaptive)) == "/usr/bin/pmset -b powermode 0")
-        precondition(settings.command(for: .init(source: .adapter, mode: .full)) == "/usr/bin/pmset -c powermode 2")
-        precondition(settings.command(for: .init(source: .battery, mode: .saver)) == nil)
+        precondition(settings.arguments(for: .init(source: .battery, mode: .adaptive)) == ["-b", "powermode", "0"])
         let request = EnergySettings.Choice(source: .adapter, mode: .full)
         let saved = EnergySettings(custom: "Battery Power:\n powermode 1\nAC Power:\n powermode 2",
                                    capabilities: "highpowermode")
         var current = settings
-        let confirmed = settings.applying(request, read: { current }) { command in
-            precondition(command == "/usr/bin/pmset -c powermode 2")
+        precondition(EnergySettings.change(to: request, read: { current }) { arguments in
+            precondition(arguments == ["-c", "powermode", "2"])
             current = saved
             return true
-        }
-        precondition(confirmed.confirmed && confirmed.settings.modes[.battery] == .saver)
-        let stale = settings.applying(request, read: { current }) { _ in fatalError("Stale approval") }
-        precondition(!stale.confirmed)
-        precondition(!settings.applying(request, read: { settings }, authorize: { _ in false }).confirmed)
-        precondition(!settings.applying(request, read: { settings }, authorize: { _ in true }).confirmed)
+        })
+        precondition(current.modes[.battery] == .saver)
+        // Already saved needs no write. A failed or unverified write is never success.
+        precondition(EnergySettings.change(to: request, read: { current }) { _ in fatalError("Unneeded write") })
+        precondition(!EnergySettings.change(to: request, read: { settings }) { _ in false })
+        precondition(!EnergySettings.change(to: request, read: { settings }) { _ in true })
+        precondition(!EnergySettings.change(to: request, read: { EnergySettings() }) { _ in fatalError("Unsupported") })
         let legacy = EnergySettings(custom: "AC Power:\n lowpowermode 0\nUPS Power:\n powermode 2")
         precondition(legacy.options(for: .battery).isEmpty)
         precondition(legacy.displayModes(for: .battery).isEmpty)
@@ -980,8 +979,8 @@ struct AdaptiveTests {
         let missingCap = EnergySettings(custom: "AC Power:\n powermode 2")
         precondition(missingCap.displayModes(for: .adapter).last == .full)
         precondition(!missingCap.options(for: .adapter).contains(.full))
-        precondition(legacy.command(for: .init(source: .adapter, mode: .full)) == nil)
-        precondition(legacy.command(for: .init(source: .adapter, mode: .saver)) == "/usr/bin/pmset -c lowpowermode 1")
+        precondition(legacy.arguments(for: .init(source: .adapter, mode: .full)) == nil)
+        precondition(legacy.arguments(for: .init(source: .adapter, mode: .saver)) == ["-c", "lowpowermode", "1"])
         precondition(EnergySettings(custom: "AC Power:\n powermode 0;bad").modes.isEmpty)
     }
 }

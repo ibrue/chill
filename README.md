@@ -49,7 +49,7 @@ Update a Homebrew installation with `brew upgrade --cask ibrue/tap/chill`. Unins
 
 Grab the latest signed, notarized installer from the [releases page](https://github.com/ibrue/chill/releases/latest), open the `.pkg`, and follow the prompts.
 
-macOS asks for administrator approval to install or update Chill's system helper. The menu-bar app runs under your account. The helper runs as root and handles fan commands, so switching fan profiles needs no additional password. The signed helper checks the app's Developer ID signature before accepting a connection. Energy mode changes have a separate approval step.
+macOS asks for administrator approval to install or update Chill's system helper. The menu-bar app runs under your account. The helper runs as root and handles fan commands and energy mode changes, so neither needs an additional password. The signed helper checks the app's Developer ID signature before accepting a connection.
 
 ## Updates
 
@@ -111,7 +111,7 @@ Leaving a manual profile requests macOS Auto through the existing helper. The st
 
 When live counters are unavailable, Power flow and Details fall back to the latest battery reading from macOS and show its age. That reading can stay the same for about a minute.
 
-The additional live counters are enabled for the AppleT6041CLPC driver on macOS 27, tested on an M4 Pro. Chill uses the [macmon counter mappings](https://github.com/vladkens/macmon/blob/main/src/clpc.rs) through the optional IOReport library. These interfaces are undocumented and may change. Other drivers keep the named energy counters. Power attribution never changes fan targets or Adaptive decisions.
+On macOS 27 the named CPU and memory counters stay frozen for ordinary apps, so Chill reads the chip driver's own counters on M1 to M6 Macs with a known driver. This has been tested on an M4 Pro only. Chill uses the [macmon counter mappings](https://github.com/vladkens/macmon/blob/main/src/clpc.rs) through the optional IOReport library. These interfaces are undocumented and may change. Unknown drivers and other macOS versions keep the named energy counters. The Developer Test report lists the driver and which counters are moving. Power attribution never changes fan targets or Adaptive decisions.
 
 From this checkout, run `bash Scripts/power_probe.sh` in Terminal for ten seconds of readings. Use `bash Scripts/power_probe.sh --wait` to wait up to 75 seconds for a fresh system breakdown. Both commands use the Swift compiler and need no sudo. The power probe reads energy and battery data only, with no helper connection, fan commands, load test or upload.
 
@@ -123,7 +123,7 @@ On Mac17,9, Mac17,8 and M6 Macs, Chill tries additional GPU keys only if both st
 
 To collect a read-only report, leave Chill on **Stock** with **macOS Auto** confirmed. From this checkout run `swift Scripts/monitor_probe.swift --gpu-only` without sudo and share the complete output, including failed keys, along with the Mac model and macOS build. This command only queries GPU sensor metadata and readings.
 
-The battery and adapter rows at the bottom of the popup show the saved [macOS energy modes](https://support.apple.com/en-euro/101613). Use the battery icon for Low Power, sparkles for Automatic or the bolt for High Power where supported. Review the source and mode, then click **Apply** and approve the macOS administrator prompt. Chill checks the saved mode after the request. macOS switches between the saved settings when you plug or unplug the charger. The settings persist after Chill quits and can also be changed in System Settings. Fan profiles never change energy settings.
+The battery and adapter rows at the bottom of the popup show the saved [macOS energy modes](https://support.apple.com/en-euro/101613). Use the battery icon for Low Power, sparkles for Automatic or the bolt for High Power where supported. Your choice applies right away, without a password, and Chill checks that macOS saved it. macOS switches between the saved settings when you plug or unplug the charger. The settings persist after Chill quits and can also be changed in System Settings. Fan profiles never change energy settings.
 
 ## History
 

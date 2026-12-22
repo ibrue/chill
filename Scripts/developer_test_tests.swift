@@ -81,6 +81,13 @@ struct DeveloperTestTests {
             precondition(ChillConstants.sensorValues(flags).isEmpty)
             precondition(ChillConstants.sensorValues(reply) == helper)
         }
+        precondition(!result.text.contains("Power readings"))
+        let powered = await DeveloperTest.run(context: context, readHelper: { $0(helper) }, readDirect: { direct },
+                                              readPower: { ["Chip driver • test"] })
+        precondition(powered.text.contains("Power readings\nChip driver • test"))
+        let stuck = await DeveloperTest.run(context: context, readHelper: { $0(helper) }, readDirect: { direct },
+                                            readPower: { try? await Task.sleep(for: .seconds(1)); return [] }, timeout: 0.2)
+        precondition(stuck.text.contains("Power readings\nTimed out") && stuck.text.contains("F0Ac 0.0"))
         let failed = DeveloperTest.report(context, helper: helper.merging([ChillConstants.helperLastFailure: 3]) { $1 }, direct: direct)
         precondition(failed.text.contains("Last fan failure • manual mode was not accepted in time"))
         let missing = await DeveloperTest.run(context: context, readHelper: { $0([:]) },

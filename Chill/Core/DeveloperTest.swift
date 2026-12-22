@@ -35,31 +35,36 @@ enum DeveloperTest {
     ]
 
     private enum Event {
-        case helper([String: Float]), direct(Probe), timeout
+        case helper([String: Float]), direct(Probe), power([String]), timeout
     }
 
-    /// Use a single deadline for both sources. A missing XPC reply or a slow
-    /// driver must not hang Settings or discard the other source's results.
+    /// Use a single deadline for every source. A missing XPC reply or a slow
+    /// driver must not hang Settings or discard the other sources' results.
     @MainActor
     static func run(context: Context, readHelper: (@escaping ([String: Float]) -> Void) -> Void,
                     readDirect: @escaping @Sendable () -> Probe = { probe() },
+                    readPower: @escaping @Sendable () async -> [String] = { [] },
                     timeout: TimeInterval = 4) async -> Report {
         let (events, sink) = AsyncStream<Event>.makeStream()
         defer { sink.finish() }
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { _ = sink.yield(.timeout) }
         DispatchQueue.global(qos: .utility).async { _ = sink.yield(.direct(readDirect())) }
+        Task.detached(priority: .utility) { _ = sink.yield(.power(await readPower())) }
         readHelper { _ = sink.yield(.helper($0)) }
         var helper: [String: Float]?
         var direct: Probe?
+        var power: [String]?
         loop: for await event in events {
             switch event {
             case .helper(let sample): helper = sample
             case .direct(let sample): direct = sample
+            case .power(let sample): power = sample
             case .timeout: break loop
             }
-            if helper != nil && direct != nil { break }
+            if helper != nil && direct != nil && power != nil { break }
         }
-        return report(context, helper: helper, direct: direct ?? Probe(error: "Timed out"))
+        return report(context, helper: helper, direct: direct ?? Probe(error: "Timed out"),
+                      power: power ?? ["Timed out"])
     }
 
     static func probe() -> Probe {
@@ -121,7 +126,8 @@ enum DeveloperTest {
         return result
     }
 
-    static func report(_ context: Context, helper: [String: Float]?, direct: Probe) -> Report {
+    static func report(_ context: Context, helper: [String: Float]?, direct: Probe,
+                       power: [String] = []) -> Report {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
         let date = ISO8601DateFormatter()
@@ -190,6 +196,7 @@ enum DeveloperTest {
                 if let value = helper[key] { lines.append("\(key) \(value.isFinite ? String(value) : "invalid")") }
             }
         }
+        if !power.isEmpty { lines += ["", "Power readings"] + power }
         lines += ["", "Direct AppleSMC readings"]
         if let error = direct.error { lines.append(error) }
         lines += direct.lines

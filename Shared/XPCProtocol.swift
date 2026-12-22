@@ -20,4 +20,11 @@ import Foundation
     /// Get current fan control status
     /// - Parameter reply: Completion handler returns (isManual, fan0RPM, fan1RPM)
     func getStatus(reply: @escaping (Bool, Float, Float) -> Void)
+
+    /// Save a macOS energy mode for one power source.
+    /// - Parameters:
+    ///   - battery: true for battery, false for the power adapter
+    ///   - mode: an `EnergySettings.Mode` raw value; anything else is refused
+    ///   - reply: true once the saved mode reads back
+    func setEnergyMode(battery: Bool, mode: Int, reply: @escaping (Bool) -> Void)
 }

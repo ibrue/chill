@@ -5,10 +5,18 @@ import Foundation
 struct PowerTests {
     static func main() {
         typealias Sample = ComponentEnergy
-        precondition(ComponentMeter.supports(bundle: "com.apple.driver.AppleT6041CLPC", major: 27))
-        precondition(!ComponentMeter.supports(bundle: "com.apple.driver.AppleT6041CLPC", major: 26))
-        precondition(!ComponentMeter.supports(bundle: "com.apple.driver.AppleT6041CLPC", major: 28))
-        precondition(!ComponentMeter.supports(bundle: "com.apple.driver.AppleT6041CLPC2", major: 27))
+        // Full report IDs per driver. Unknown drivers and other versions get none.
+        let driver = "com.apple.driver.AppleT60"
+        for (chip, ids) in [("41", [0x10_263cf1f0, 0x19_22e4cf59, 0x18_7849fb5c, 0x1a_fe932624, 0x1b_8fc8575c, 0x09_f70848a3]),
+                            ("50", [0x10_d3ab60bb, 0x19_27cd4ce5, 0x18_8c0f1c59, 0x1a_f3c81737, 0x1b_3d89affa, 0x09_958cfda5])]
+            as [(String, [UInt64])] {
+            let bundle = driver + chip + "CLPC"
+            let expected = Dictionary(uniqueKeysWithValues: zip(ids, ComponentMeter.Rail.allCases))
+            precondition(ComponentMeter.reports(bundle: bundle, major: 27) == expected)
+            for (name, major) in [(bundle, 26), (bundle, 28), (bundle + "2", 27), (String(bundle.dropFirst(17)), 27)] {
+                precondition(ComponentMeter.reports(bundle: name, major: major) == nil)
+            }
+        }
         let zero = Sample(uptime: 100, cpu: 600, gpu: 70,
                           chip: .init(cpu: 100, gpu: 20, memory: 10, controller: 20, neural: 5, package: 200))
         func reading(_ time: Double, cpu: Double = 108, package: Double = 216,
@@ -32,6 +40,16 @@ struct PowerTests {
                               split.chipRemainder, split.backlight, split.remainder]
             precondition(components.compactMap { $0 }.reduce(0, +) == split.total)
         }
+        // The diagnostic tells a frozen counter from a missing one.
+        precondition(one.report(since: zero) == [
+            "macOS counters • CPU not moving, GPU 1.00 W, DRAM missing, DCS missing, ANE missing",
+            "Chip counters • Package 16.00 W, CPU 8.00 W, GPU 2.00 W, DRAM 1.00 W, DCS 2.00 W, ANE 1.00 W",
+            "SMC • Mac 24.00 W, backlight 3.00 W", "Graph • live Mac 24.00 W, 5 parts"
+        ])
+        let bare = Sample(uptime: 100, cpu: 5, gpu: nil)
+        precondition(Sample(uptime: 101, cpu: 5, gpu: nil).report(since: bare).suffix(3) == [
+            "Chip counters • missing", "SMC • Mac missing, backlight missing", "Graph • no live split"
+        ])
         // Five named draws in a fixed order. The smallest joins the remainders.
         let ranked = Sample.Split(cpu: 3.87, gpu: 1.45, other: 20.19, memory: 0.91, controller: 2.37,
                                   neural: 0.99, chipRemainder: 2.09, backlight: 7.05)

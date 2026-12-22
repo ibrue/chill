@@ -42,6 +42,16 @@ struct HelperMonitorTests {
             precondition(poll(model, ["Tg05": 53, "Tg0j": 102])["Tg05"] == 53)
             precondition(!bridge.queries.contains("Tg0j"))
         }
+        // Unknown energy modes are refused before pmset can run.
+        for mode in [-1, 3, 99] {
+            let done = DispatchSemaphore(value: 0)
+            var saved = true
+            ChillHelperDaemon(smc: SMCBridgeHelper(smc: bridge)).setEnergyMode(battery: true, mode: mode) {
+                saved = $0
+                done.signal()
+            }
+            precondition(done.wait(timeout: .now() + 2) == .success && !saved)
+        }
         var param = SMCParamStruct()
         precondition(SMCBridge.accepted(0, param))
         precondition(!SMCBridge.accepted(-1, param))

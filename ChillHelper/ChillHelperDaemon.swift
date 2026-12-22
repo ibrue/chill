@@ -19,6 +19,8 @@ class ChillHelperDaemon: NSObject {
     private static let logger = Logger(subsystem: ChillConstants.helperBundleID, category: "Daemon")
     private let smc: SMCBridgeHelper
     private let controlQueue = DispatchQueue(label: "com.chill.helper.control")
+    // pmset runs as a separate process, so keep it off the fan queue.
+    private let energyQueue = DispatchQueue(label: "com.chill.helper.energy")
     private var listener: NSXPCListener?
 
     private var currentFan0Mode: Bool = false  // true = manual
@@ -562,6 +564,18 @@ class ChillHelperDaemon: NSObject {
             reply(self.needsControl, fan0RPM, fan1RPM)
         }
     }
+
+    func setEnergyMode(battery: Bool, mode: Int, reply: @escaping (Bool) -> Void) {
+        guard let mode = EnergySettings.Mode(rawValue: mode) else {
+            reply(false)
+            return
+        }
+        energyQueue.async {
+            let saved = EnergySettings.change(to: .init(source: battery ? .battery : .adapter, mode: mode))
+            Self.logger.info("Energy mode change \(saved ? "saved" : "failed", privacy: .public)")
+            reply(saved)
+        }
+    }
 }
 
 // MARK: - XPC Listener Delegate
@@ -636,5 +650,9 @@ class ChillHelperXPCHandler: NSObject, ChillXPCProtocol {
 
     func getStatus(reply: @escaping (Bool, Float, Float) -> Void) {
         daemon.getStatus(reply: reply)
+    }
+
+    func setEnergyMode(battery: Bool, mode: Int, reply: @escaping (Bool) -> Void) {
+        daemon.setEnergyMode(battery: battery, mode: mode, reply: reply)
     }
 }

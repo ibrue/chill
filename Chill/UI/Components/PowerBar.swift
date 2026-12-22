@@ -12,11 +12,11 @@ func batteryIcon(percent: Int?, charging: Bool) -> String {
     }
 }
 
-/// Keep both saved modes in view. A selection only stages a change.
+/// Keep both saved modes in view.
 struct PowerBar: View {
     @Environment(PowerMonitor.self) private var power
     @Environment(EnergyController.self) private var energy
-    @State private var pending: EnergySettings.Choice?
+    @Environment(FanController.self) private var fans
 
     private var source: EnergySettings.Source? {
         switch power.source {
@@ -29,10 +29,8 @@ struct PowerBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             EnergyModeEditor(settings: energy.settings, active: source, percent: power.batteryPercent,
-                             charging: power.isCharging, busy: energy.busy, message: energy.message,
-                             pending: $pending) { choice in
-                pending = nil
-                energy.apply(choice)
+                             charging: power.isCharging, busy: energy.busy, message: energy.message) { choice in
+                energy.apply(choice, using: fans)
             }
             if power.batteryPercent != nil, let description = power.sourceDescription {
                 VStack(alignment: .leading, spacing: 2) {
@@ -60,7 +58,6 @@ struct EnergyModeEditor: View {
     let charging: Bool
     let busy: Bool
     let message: String?
-    @Binding var pending: Choice?
     let apply: (Choice) -> Void
 
     private func icon(for mode: EnergySettings.Mode) -> String {
@@ -109,9 +106,9 @@ struct EnergyModeEditor: View {
                         Spacer(minLength: 0)
                         HStack(spacing: 10) {
                             ForEach(settings.displayModes(for: source), id: \.self) { mode in
-                                let selected = (pending?.source == source ? pending?.mode : current) == mode
+                                let selected = current == mode
                                 Button {
-                                    pending = mode == current ? nil : Choice(source: source, mode: mode)
+                                    apply(Choice(source: source, mode: mode))
                                 } label: {
                                     Image(systemName: icon(for: mode))
                                         .font(.system(size: 14, weight: .medium))
@@ -123,25 +120,11 @@ struct EnergyModeEditor: View {
                                 .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
-                        .disabled(busy || (pending != nil && pending?.source != source))
+                        .disabled(busy)
                     }
                 }
             }
-            if let pending {
-                Divider()
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(pending.source.title) · \(pending.mode.systemName)").fontWeight(.medium)
-                        Text("Requires admin approval").foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Button("Cancel") { self.pending = nil }
-                    Button("Apply") { apply(pending) }
-                        .buttonStyle(.borderedProminent).disabled(busy)
-                }
-                .font(.system(size: 11))
-                .controlSize(.small)
-            } else if let message {
+            if let message {
                 Text(message).font(Brand.labelFont).foregroundStyle(.secondary)
             }
         }

@@ -71,23 +71,36 @@ struct EnergySettings {
         return available
     }
 
-    /// Only constants from these enums can enter the privileged command.
-    func command(for choice: Choice) -> String? {
-        guard let key = keys[choice.source], options(for: choice.source).contains(choice.mode),
-              modes[choice.source] != choice.mode else { return nil }
-        return "/usr/bin/pmset \(choice.source.flag) \(key.rawValue) \(choice.mode.rawValue)"
+    /// Only constants from these enums can reach the root helper's pmset call.
+    func arguments(for choice: Choice) -> [String]? {
+        guard let key = keys[choice.source], options(for: choice.source).contains(choice.mode) else { return nil }
+        return [choice.source.flag, key.rawValue, String(choice.mode.rawValue)]
     }
 
-    /// Check for intervening changes before prompting, then verify the saved
-    /// value. An authorization failure or unreadable result is never success.
-    func applying(_ choice: Choice, read: () -> EnergySettings,
-                  authorize: (String) -> Bool) -> (settings: EnergySettings, confirmed: Bool) {
-        let current = read()
-        guard let command = command(for: choice),
-              modes[choice.source] == current.modes[choice.source],
-              current.command(for: choice) == command else { return (current, false) }
-        let approved = authorize(command)
-        let result = read()
-        return (result, approved && result.modes[choice.source] == choice.mode)
+    /// Runs in the helper. Success means the saved mode read back.
+    static func change(to choice: Choice, read: () -> EnergySettings = current,
+                       write: ([String]) -> Bool = { pmset($0) != nil }) -> Bool {
+        let saved = read()
+        if saved.modes[choice.source] == choice.mode { return true }
+        guard let arguments = saved.arguments(for: choice), write(arguments) else { return false }
+        return read().modes[choice.source] == choice.mode
+    }
+
+    static func current() -> EnergySettings {
+        EnergySettings(custom: pmset(["-g", "custom"]) ?? "", capabilities: pmset(["-g", "cap"]) ?? "")
+    }
+
+    private static func pmset(_ arguments: [String]) -> String? {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        process.arguments = arguments
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 }

@@ -206,6 +206,21 @@ final class FanController: NSObject {
         }
     }
 
+    /// The helper already runs as root, so this needs no password.
+    func setEnergyMode(_ choice: EnergySettings.Choice, completion: @escaping (Bool) -> Void) {
+        guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in
+            Self.logger.error("XPC energy mode change failed: \(error.localizedDescription, privacy: .public)")
+            DispatchQueue.main.async { completion(false) }
+        }) as? ChillXPCProtocol else {
+            DispatchQueue.main.async { completion(false) }
+            return
+        }
+
+        proxy.setEnergyMode(battery: choice.source == .battery, mode: choice.mode.rawValue) { saved in
+            DispatchQueue.main.async { completion(saved) }
+        }
+    }
+
     /// Get current fan status
     func getStatus(completion: @escaping (Bool, Float, Float) -> Void) {
         guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ error in

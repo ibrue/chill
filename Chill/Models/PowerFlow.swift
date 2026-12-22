@@ -142,6 +142,36 @@ struct ComponentEnergy {
         return result.isFinite && result <= 500 ? result : nil
     }
 
+    /// For Developer Test. Tells a frozen counter from a missing one.
+    func report(since previous: Self) -> [String] {
+        func line(_ name: String, _ parts: [(String, Double?, Double?)]) -> String {
+            name + " • " + parts.map { label, value, prior in
+                let rate = watts(value, prior, since: previous).map { String(format: "%.2f W", $0) }
+                return "\(label) \(rate ?? (value == nil ? "missing" : value == prior ? "not moving" : "invalid"))"
+            }.joined(separator: ", ")
+        }
+        var lines = [line("macOS counters", [
+            ("CPU", cpu, previous.cpu), ("GPU", gpu, previous.gpu), ("DRAM", memory, previous.memory),
+            ("DCS", controller, previous.controller), ("ANE", neural, previous.neural)
+        ])]
+        if let chip {
+            let prior = previous.chip
+            lines.append(line("Chip counters", [
+                ("Package", chip.package, prior?.package), ("CPU", chip.cpu, prior?.cpu),
+                ("GPU", chip.gpu, prior?.gpu), ("DRAM", chip.memory, prior?.memory),
+                ("DCS", chip.controller, prior?.controller), ("ANE", chip.neural, prior?.neural)
+            ]))
+        } else {
+            lines.append("Chip counters • missing")
+        }
+        func reading(_ value: Double?) -> String { value.map { String(format: "%.2f W", $0) } ?? "missing" }
+        lines.append("SMC • Mac \(reading(systemEstimate)), backlight \(reading(backlight))")
+        lines.append("Graph • " + (liveEstimate(since: previous).map {
+            String(format: "%@ %.2f W, %d parts", $0.chipOnly ? "chip only" : "live Mac", $0.total, $0.topDraws().draws.count)
+        } ?? "no live split"))
+        return lines
+    }
+
     func chipEstimate(since previous: Self) -> Split? {
         guard let chip, let prior = previous.chip,
               let package = watts(chip.package, prior.package, since: previous),

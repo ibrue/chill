@@ -588,7 +588,8 @@ private struct DeveloperTestCard: View {
         copied = false
         expanded = false
         running = Task { @MainActor in
-            let result = await DeveloperTest.run(context: context, readHelper: fanController.readDiagnosticSnapshot(completion:))
+            let result = await DeveloperTest.run(context: context, readHelper: fanController.readDiagnosticSnapshot(completion:),
+                                                 readPower: { await PowerFlowReader.diagnose() })
             guard !Task.isCancelled else { return }
             running = nil
             report = result

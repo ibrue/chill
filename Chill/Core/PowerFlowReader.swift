@@ -12,6 +12,21 @@ actor PowerFlowReader {
         history.sample(Self.snapshot(), at: Date()) { components ? meter?.read() : nil }
     }
 
+    /// Two reads a second apart, for Developer Test. Read-only.
+    static func diagnose() async -> [String] {
+        let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        var lines = ["Chip driver • " + (ComponentMeter.chipDriver().map {
+            "\($0.bundle) (\(ComponentMeter.reports(bundle: $0.bundle, major: major) == nil ? "not supported" : "supported"))"
+        } ?? "missing")]
+        let battery = snapshot()
+        let age = battery?.updatedAt.map { ", \(max(0, Int(-$0.timeIntervalSinceNow)))s old" } ?? ""
+        lines.append("Battery reading • " + (battery.map { String(format: "Mac %.2f W", $0.system) + age } ?? "unavailable"))
+        guard let meter = ComponentMeter(), let first = meter.read() else { return lines + ["Energy counters unavailable"] }
+        try? await Task.sleep(for: .seconds(1))
+        guard let second = meter.read() else { return lines + ["Energy counters stopped responding"] }
+        return lines + second.report(since: first)
+    }
+
     private static func snapshot() -> PowerFlow? {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         guard service != IO_OBJECT_NULL else { return nil }

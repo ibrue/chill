@@ -55,7 +55,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
 
         // Wire sensor reads through the helper, and start the profile->fan loop.
         let powerReader = PowerFlowReader()
-        sensorManager.attach(fanController: fanController, readFlow: { await powerReader.read() }) { [weak powerMonitor] in
+        sensorManager.attach(fanController: fanController, readFlow: { await powerReader.read(components: $0) }) { [weak powerMonitor] in
             powerMonitor?.source ?? .unknown
         }
         NSWorkspace.shared.notificationCenter.addObserver(

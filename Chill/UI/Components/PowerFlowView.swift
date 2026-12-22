@@ -8,7 +8,6 @@ struct PowerFlowView: View {
     let split: ComponentEnergy.Split?
     let snapshot: PowerFlow?
     let source: AdaptiveDetector.Source
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var chipOnly: Bool { split?.chipOnly == true }
     private var input: Double { snapshot?.input ?? 0 }
@@ -17,18 +16,17 @@ struct PowerFlowView: View {
     private var assisted: Bool { input > 0 && batteryLoad < 0 }
     private var components: [FlowReading] {
         guard let split else { return [] }
-        return [
-            split.cpu.map { FlowReading("CPU", "cpu", $0, .purple) },
-            split.gpu.map { FlowReading("GPU", "memorychip", $0, Brand.warmText) },
-            split.other > 0 ? FlowReading("Other", "ellipsis", split.other, Brand.secondary) : nil
-        ].compactMap { $0 }
+        let (draws, rest) = split.topDraws()
+        // Ignore floating-point residue when the named parts cover the total.
+        return draws.map { FlowReading($0.component.shortName, $0.watts, $0.component.color) }
+            + (rest > 0.001 ? [FlowReading("Other", rest, .secondary)] : [])
     }
 
     var body: some View {
-        let battery = FlowReading("Battery", batteryIcon(percent: power.batteryPercent, charging: charging || (snapshot == nil && power.isCharging)),
+        let battery = FlowReading("Battery", icon: batteryIcon(percent: power.batteryPercent, charging: charging || (snapshot == nil && power.isCharging)),
                                   snapshot == nil ? total : abs(batteryLoad), Brand.calmText)
-        let charger = FlowReading("AC", "powerplug.fill", snapshot == nil ? total : input, Brand.warmText)
-        let mac = FlowReading(chipOnly ? "Chip" : "Mac", chipOnly ? "cpu" : "laptopcomputer", total, Brand.coolText)
+        let charger = FlowReading("AC", icon: "powerplug.fill", snapshot == nil ? total : input, Brand.warmText)
+        let mac = FlowReading(chipOnly ? "Chip" : "Mac", icon: chipOnly ? "cpu" : "laptopcomputer", total, Brand.coolText)
         let supply: FlowReading
         if snapshot != nil {
             supply = input > 0 ? charger : battery
@@ -36,67 +34,91 @@ struct PowerFlowView: View {
             switch source {
             case .battery: supply = battery
             case .ac, .charging: supply = charger
-            case .unknown: supply = FlowReading("Power", "bolt.fill", total, Brand.warmText)
+            case .unknown: supply = FlowReading("Power", icon: "bolt.fill", total, Brand.warmText)
             }
         }
         let inputs = assisted ? [battery, charger] : [supply]
         let outputs = charging ? [battery, mac] : [mac]
         let parts = components
-        let scale = 102 / (max(input, total))
+        let scale = FlowLayout.ribbon / max(input, total)
         let source = FlowLayout(rows: inputs, scale: scale)
         let center = FlowLayout(rows: outputs, scale: scale)
         let end = FlowLayout(rows: parts, scale: scale)
+        // A single ribbon carries its own label. A split one is labeled in its nodes.
+        let divided = chipOnly || charging || assisted
         return HStack(spacing: 5) {
             if !chipOnly {
-                column(source, edge: .leading, showTotal: charging)
+                column(source, edge: .leading, showWatts: divided)
                 FlowWaves(layout: assisted ? source : center, start: FlowBand.center,
                           scale: scale, reversed: assisted)
             }
-            column(center, edge: chipOnly ? .leading : .center, showTotal: chipOnly || assisted)
+            column(center, edge: chipOnly ? .leading : .center, showWatts: divided)
             if !parts.isEmpty {
                 FlowWaves(layout: end, start: center.nodes.last?.mid ?? FlowBand.center, scale: scale)
-                column(end, edge: .trailing)
+                partLabels(end)
             }
         }
         .frame(height: FlowLayout.height)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.23), value: split)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Power flow")
         .accessibilityValue(description)
         .help(description)
     }
 
-    private func column(_ layout: FlowLayout, edge: HorizontalAlignment, showTotal: Bool = false) -> some View {
+    private func column(_ layout: FlowLayout, edge: HorizontalAlignment, showWatts: Bool) -> some View {
         ZStack(alignment: .top) {
             ForEach(layout.rows.indices, id: \.self) { index in
                 let row = layout.rows[index]
                 let band = layout.nodes[index]
-                let outside: CGFloat = min(18, band.height / 2)
-                let left = edge == .leading ? outside : 5
-                let right = edge == .trailing ? outside : 5
-                let node = UnevenRoundedRectangle(topLeadingRadius: left, bottomLeadingRadius: left,
-                                                  bottomTrailingRadius: right, topTrailingRadius: right)
-                VStack(spacing: 4) {
-                    if band.height >= 46 || edge != .trailing {
-                        Image(systemName: row.icon)
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(row.color)
+                let left = edge == .leading ? min(18, band.height / 2) : 5
+                let compact = band.height < 58
+                let stack = compact ? AnyLayout(HStackLayout(spacing: 3)) : AnyLayout(VStackLayout(spacing: 4))
+                stack {
+                    Image(systemName: row.icon)
+                        .font(.system(size: compact && showWatts ? 10 : 16, weight: .medium))
+                        .foregroundStyle(row.color)
+                    if !compact {
+                        Text(row.name).fontWeight(.semibold)
                     }
-                    if band.height >= 46 || edge == .trailing {
-                        Text(row.name).font(.system(size: 10, weight: .semibold))
-                    }
-                    if showTotal {
-                        Text("\(powerNumber(row.watts)) W").font(.system(size: 10, weight: .medium))
-                            .monospacedDigit().minimumScaleFactor(0.75)
+                    if showWatts {
+                        Text("\(powerNumber(row.watts)) W").monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
-                .lineLimit(1)
-                .frame(width: 46, height: band.height)
-                .background(PopupGlass(shape: node))
+                .font(.system(size: compact ? 10 : 11))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .padding(.horizontal, 3)
+                .frame(width: 56, height: band.height)
+                .background(PopupGlass(shape: UnevenRoundedRectangle(
+                    topLeadingRadius: left, bottomLeadingRadius: left,
+                    bottomTrailingRadius: 5, topTrailingRadius: 5)))
                 .offset(y: band.y)
             }
         }
-        .frame(width: 46, height: FlowLayout.height, alignment: .top)
+        .frame(width: 56, height: FlowLayout.height, alignment: .top)
+    }
+
+    private func partLabels(_ layout: FlowLayout) -> some View {
+        ZStack(alignment: .top) {
+            ForEach(layout.rows.indices, id: \.self) { index in
+                let row = layout.rows[index]
+                let band = layout.nodes[index]
+                let outside = min(14, band.height / 2)
+                HStack(spacing: 4) {
+                    Text(row.name).fontWeight(.semibold)
+                    Spacer(minLength: 0)
+                    Text("\(powerNumber(row.watts)) W").monospacedDigit().foregroundStyle(.secondary)
+                }
+                .font(.system(size: 11))
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .padding(.leading, 8).padding(.trailing, 9)
+                .frame(width: 110, height: band.height)
+                .background(PopupGlass(shape: UnevenRoundedRectangle(
+                    topLeadingRadius: 5, bottomLeadingRadius: 5,
+                    bottomTrailingRadius: outside, topTrailingRadius: outside)))
+                .offset(y: band.y)
+            }
+        }
+        .frame(width: 110, height: FlowLayout.height, alignment: .top)
     }
 
     private var description: String {
@@ -105,19 +127,43 @@ struct PowerFlowView: View {
             text += "Battery \(batteryLoad < 0 ? "supplying" : "receiving") \(powerNumber(abs(batteryLoad))) W. "
         }
         text += "\(chipOnly ? "Chip" : "Mac") \(powerNumber(total)) W."
-        if let split {
+        if split != nil {
             text += snapshot != nil ? " Battery reading." : " Live estimate."
-            if let cpu = split.cpu { text += " CPU \(powerNumber(cpu)) W." }
-            if let gpu = split.gpu { text += " GPU \(powerNumber(gpu)) W." }
-            text += " Other \(powerNumber(split.other)) W includes all remaining loads."
+            for part in components { text += " \(part.name) \(powerNumber(part.watts)) W." }
+            text += " Other includes all remaining loads."
         }
         return text
     }
 }
 
+private extension ComponentEnergy.Component {
+    var name: String {
+        switch self {
+        case .cpu: return "CPU"
+        case .gpu: return "GPU"
+        case .memory: return "Memory"
+        case .controller: return "Controller"
+        case .neural: return "Neural Engine"
+        case .backlight: return "Backlight"
+        }
+    }
+
+    var shortName: String { self == .neural ? "Neural" : name }
+
+    var color: Color {
+        switch self {
+        case .cpu: return .purple
+        case .gpu: return Brand.warmText
+        case .memory: return .teal
+        case .controller: return .blue
+        case .neural: return .pink
+        case .backlight: return .yellow
+        }
+    }
+}
+
 private func powerNumber(_ value: Double) -> String {
-    if value > 0 && value < 0.01 { return "<0.01" }
-    return String(format: value < 10 ? "%.2f" : "%.1f", value)
+    value > 0 && value < 0.05 ? "<0.1" : String(format: "%.1f", value)
 }
 
 private struct FlowReading {
@@ -126,7 +172,7 @@ private struct FlowReading {
     let watts: Double
     let color: Color
 
-    init(_ name: String, _ icon: String, _ watts: Double, _ color: Color) {
+    init(_ name: String, icon: String = "", _ watts: Double, _ color: Color) {
         self.name = name
         self.icon = icon
         self.watts = watts
@@ -136,13 +182,16 @@ private struct FlowReading {
 
 /// Reserve legible end labels even when an individual ribbon is a hairline.
 private struct FlowLayout {
-    static let height: CGFloat = 160
+    static let height: CGFloat = 200
+    /// The full load. With six branches, one can take all of this while the
+    /// other five keep their minimum height and a small gap.
+    static let ribbon: CGFloat = 85
     let rows: [FlowReading]
     let nodes: [FlowBand]
 
     init(rows: [FlowReading], scale: CGFloat) {
         self.rows = rows
-        let heights = rows.map { max(24, $0.watts * scale) }
+        let heights = rows.map { max(rows.count > 3 ? 20 : 24, $0.watts * scale) }
         let remaining = Self.height - heights.reduce(0, +)
         let gap = rows.count > 1 ? remaining / CGFloat(rows.count - 1) : 0
         var y = rows.count > 1 ? 0 : remaining / 2
@@ -189,21 +238,15 @@ private struct FlowWaves: View {
                                      style: StrokeStyle(lineWidth: 0.8, lineJoin: .round)))
                 .scaleEffect(x: reversed ? -1 : 1, y: 1)
                 .shadow(color: .black.opacity(dark ? 0.16 : 0.08), radius: 4, y: 2)
-            ForEach(rows.indices, id: \.self) { i in
-                let multiple = rows.count > 1
-                let x = multiple ? (reversed ? 0.40 : 0.60) : 0.5
-                Text("\(powerNumber(rows[i].watts)) W")
-                    .font(.system(size: multiple ? 12 : 15, weight: .semibold))
+            if rows.count == 1 {
+                Text("\(powerNumber(rows[0].watts)) W")
+                    .font(.system(size: 14, weight: .semibold))
                     .monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.82)
-                    .foregroundStyle(dark ? Color.white : Color.primary)
-                    .shadow(color: dark ? .black.opacity(0.75) : .white, radius: 1)
-                    .shadow(color: dark ? .black.opacity(0.65) : .white, radius: 2)
-                    .frame(width: proxy.size.width * 0.8)
-                    .position(x: proxy.size.width * x, y: ends[i].mid * 0.68 + starts[i].mid * 0.32)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(width: proxy.size.width - 6)
+                    .position(x: proxy.size.width / 2, y: ends[0].mid)
             }
         }
-        .id(rows.count)
     }
 }
 
@@ -220,26 +263,6 @@ private struct FlowBand {
 private struct PowerFork: Shape {
     var starts: [FlowBand]
     var ends: [FlowBand]
-
-    // Up to three branches. Interpolate both sides together so the glass
-    // outline travels with the labels between half-second updates.
-    typealias Band = AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>
-    var animatableData: AnimatablePair<Band, AnimatablePair<Band, Band>> {
-        get {
-            func band(_ i: Int) -> Band {
-                guard starts.indices.contains(i) else { return .zero }
-                return Band(starts[i].y, .init(ends[i].y, starts[i].height))
-            }
-            return .init(band(0), .init(band(1), band(2)))
-        }
-        set {
-            let bands = [newValue.first, newValue.second.first, newValue.second.second]
-            for (i, band) in bands.enumerated() where starts.indices.contains(i) {
-                starts[i] = FlowBand(y: band.first, height: band.second.second)
-                ends[i] = FlowBand(y: band.second.first, height: band.second.second)
-            }
-        }
-    }
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -271,6 +294,7 @@ private struct PowerFork: Shape {
 struct PowerPanel<Actions: View>: View {
     enum Page { case flow, details }
     let sample: PowerSample?
+    let display: PowerDisplay
     let estimate: Float?
     let source: AdaptiveDetector.Source
     private var flow: PowerFlow? { sample?.snapshot }
@@ -278,21 +302,24 @@ struct PowerPanel<Actions: View>: View {
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        // Power revisions drive the half-second updates. Also expire stale
-        // readings and age the battery reading independently if polling stops.
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
+        // Power revisions drive the updates. This only expires stale readings
+        // if polling stops.
+        TimelineView(.periodic(from: .now, by: PowerDisplay.lifetime)) { _ in
             panel(at: Date())
         }
     }
 
     private func panel(at date: Date) -> some View {
-        let live = sample?.liveReading(at: date)
+        let live = display.reading(at: date)
+        let opening = display.isOpening(at: date)
         return VStack(spacing: 8) {
             HStack(spacing: 6) {
                 tab("Power flow", .flow)
                 tab("Details", .details)
                 Spacer(minLength: 0)
-                if let live {
+                if opening {
+                    Text("Updating…").help("The last reading, until the next one arrives")
+                } else if let live {
                     Text(live.chipOnly ? "Chip" : "Live")
                         .help("The latest power interval")
                 } else if let updated = flow?.updatedAt {
@@ -309,7 +336,7 @@ struct PowerPanel<Actions: View>: View {
             .font(.system(size: 11)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
             .foregroundStyle(.secondary)
             .frame(height: 30)
-            content(live: live).frame(maxWidth: .infinity).frame(height: FlowLayout.height)
+            content(live: live, opening: opening).frame(maxWidth: .infinity).frame(height: FlowLayout.height)
         }
     }
 
@@ -322,8 +349,10 @@ struct PowerPanel<Actions: View>: View {
         .accessibilityAddTraits(page == choice ? .isSelected : [])
     }
 
-    @ViewBuilder private func content(live: ComponentEnergy.Split?) -> some View {
-        if page == .details {
+    @ViewBuilder private func content(live: ComponentEnergy.Split?, opening: Bool) -> some View {
+        if live == nil, opening {
+            Text("Measuring power…").font(Brand.labelFont).foregroundStyle(.secondary)
+        } else if page == .details {
             if let detail = live ?? flow?.components {
                 PowerBreakdown(split: detail)
             } else {
@@ -365,17 +394,20 @@ private struct PowerBreakdown: View {
             self.color = color
             self.hint = hint
         }
+        init(_ component: ComponentEnergy.Component, _ split: ComponentEnergy.Split, _ hint: String) {
+            self.init(component.name, split.watts(component), component.color, hint)
+        }
     }
 
     private var parts: [Part] {
         [
-            Part("CPU", split.cpu, .purple, "Estimated processor power"),
-            Part("GPU", split.gpu, Brand.warmText, "Estimated graphics power"),
-            Part("Memory", split.memory, .teal, "DRAM"),
-            Part("Controller", split.controller, .blue, "Memory controller"),
-            Part("Neural Engine", split.neural, .pink, "Apple Neural Engine"),
+            Part(.cpu, split, "Estimated processor power"),
+            Part(.gpu, split, "Estimated graphics power"),
+            Part(.memory, split, "DRAM"),
+            Part(.controller, split, "Memory controller"),
+            Part(.neural, split, "Apple Neural Engine"),
             Part("Other chip", split.chipRemainder, Brand.calmText, "Chip total minus the separately reported components"),
-            Part("Backlight", split.backlight, .yellow, "Estimated display backlight power from PDBR"),
+            Part(.backlight, split, "Estimated display backlight power from PDBR"),
             Part("Unattributed", split.remainder, .secondary,
                  "Unmeasured loads and differences in sampling time. This is a remainder, not an individual device.")
         ]

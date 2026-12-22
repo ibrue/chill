@@ -68,10 +68,19 @@ struct ComponentEnergy {
         }
     }
 
+    enum Component: CaseIterable {
+        case cpu, gpu, memory, controller, neural, backlight
+    }
+
+    struct Draw: Equatable {
+        let component: Component
+        let watts: Double
+    }
+
     struct Split: Equatable {
         let cpu: Double?
         let gpu: Double?
-        let other: Double  // combined branch in the compact graph
+        let other: Double  // everything except CPU and GPU
         var memory: Double?
         var controller: Double?
         var neural: Double?
@@ -80,6 +89,44 @@ struct ComponentEnergy {
         var chipOnly = false
 
         var total: Double { (cpu ?? 0) + (gpu ?? 0) + other }
+
+        /// Blends every part equally, so the parts still add up to the total.
+        /// A part missing from one side is power that side counted as other.
+        func blended(with next: Split, weight: Double) -> Split {
+            guard chipOnly == next.chipOnly else { return next }
+            func mix(_ a: Double?, _ b: Double?) -> Double? {
+                a == nil && b == nil ? nil : (a ?? 0) + weight * ((b ?? 0) - (a ?? 0))
+            }
+            return Split(cpu: mix(cpu, next.cpu), gpu: mix(gpu, next.gpu),
+                         other: other + weight * (next.other - other),
+                         memory: mix(memory, next.memory), controller: mix(controller, next.controller),
+                         neural: mix(neural, next.neural), chipRemainder: mix(chipRemainder, next.chipRemainder),
+                         backlight: mix(backlight, next.backlight), chipOnly: chipOnly)
+        }
+
+        func watts(_ component: Component) -> Double? {
+            switch component {
+            case .cpu: return cpu
+            case .gpu: return gpu
+            case .memory: return memory
+            case .controller: return controller
+            case .neural: return neural
+            case .backlight: return backlight
+            }
+        }
+
+        /// The largest identified draws, in a fixed order so branches don't
+        /// trade places between updates. Remainders aren't devices,
+        /// so they stay in `rest`, which always completes the total.
+        func topDraws(_ limit: Int = 5) -> (draws: [Draw], rest: Double) {
+            let known = Component.allCases.compactMap { component in
+                watts(component).flatMap { $0 > 0 ? Draw(component: component, watts: $0) : nil }
+            }
+            let top = known.sorted { $0.watts > $1.watts }.prefix(limit)
+            let draws = known.filter { top.contains($0) }
+            return (draws, max(0, total - draws.reduce(0) { $0 + $1.watts }))
+        }
+
         var remainder: Double? {
             guard !chipOnly else { return nil }
             let attributed = (memory ?? 0) + (controller ?? 0) + (neural ?? 0)
@@ -164,6 +211,46 @@ struct PowerSample: Equatable {
     func liveReading(at now: Date) -> ComponentEnergy.Split? {
         guard let liveUpdatedAt, (0..<3).contains(now.timeIntervalSince(liveUpdatedAt)) else { return nil }
         return livePower
+    }
+}
+
+/// What the popup shows. Smooths out sampling jitter between the system and
+/// chip readings, and keeps the last value on screen while reopening.
+struct PowerDisplay {
+    static let lifetime: TimeInterval = 3
+    static let openingGrace: TimeInterval = 1.5
+    private static let weight = 0.4
+
+    private(set) var split: ComponentEnergy.Split?
+    private var updatedAt: Date?
+    private var openedAt: Date?
+
+    mutating func open(at now: Date) { openedAt = now }
+    mutating func close() { openedAt = nil }
+    mutating func clear() { split = nil; updatedAt = nil }
+
+    mutating func record(_ sample: PowerSample?, at now: Date) {
+        guard let next = sample?.liveReading(at: now) else { return }
+        let recent = updatedAt.map { (0..<Self.lifetime).contains(now.timeIntervalSince($0)) } ?? false
+        // One system reading below the chip total must not redraw the graph
+        // as chip only. Switch once that lasts.
+        if recent, next.chipOnly, split?.chipOnly == false { return }
+        split = recent ? split?.blended(with: next, weight: Self.weight) ?? next : next
+        updatedAt = now
+    }
+
+    func isLive(at now: Date) -> Bool {
+        updatedAt.map { (0..<Self.lifetime).contains(now.timeIntervalSince($0)) } ?? false
+    }
+
+    /// True before the first update after opening, when `reading` may be old.
+    func isOpening(at now: Date) -> Bool {
+        guard let openedAt else { return true }
+        return updatedAt.map { $0 < openedAt } ?? true && now.timeIntervalSince(openedAt) < Self.openingGrace
+    }
+
+    func reading(at now: Date) -> ComponentEnergy.Split? {
+        isLive(at: now) || isOpening(at: now) ? split : nil
     }
 }
 

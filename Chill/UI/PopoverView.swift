@@ -12,24 +12,22 @@ struct PopoverView: View {
 
     var maxHeight: CGFloat = 900
     var onOpenSettings: () -> Void = {}
-    @State private var measuredHeight: CGFloat = 706
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                powerFlowCard
-                if !sensorManager.isFanless { profileControls }
-                bottomRow
-                PowerBar().popupCard()
+        FittedHeight(limit: maxHeight) {
+            ScrollView {
+                VStack(spacing: 12) {
+                    powerFlowCard
+                    if !sensorManager.isFanless { profileControls }
+                    bottomRow
+                    PowerBar().popupCard()
+                }
+                .padding(16)
+                .frame(width: 402)
             }
-            .padding(16)
-            .frame(width: 402)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                if height > 0 { measuredHeight = ceil(height) }
-            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 402, height: min(maxHeight, measuredHeight))
+        .frame(width: 402)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .background(backgroundLayer)
     }
@@ -78,7 +76,8 @@ struct PopoverView: View {
 
     private var powerFlowCard: some View {
         VStack(spacing: 12) {
-            PowerPanel(sample: sensorManager.powerSample, estimate: sensorManager.systemWatts,
+            PowerPanel(sample: sensorManager.powerSample, display: sensorManager.powerDisplay,
+                       estimate: sensorManager.systemWatts,
                        source: powerMonitor.source) { actions }
             SignificantEnergyView().popupCard()
         }
@@ -160,6 +159,21 @@ struct PopoverView: View {
             }
         }
         .popupCard()
+    }
+}
+
+/// Sizes the scroll view to its content in the first layout pass, so the popup
+/// doesn't open at a guessed height and then jump.
+private struct FittedHeight: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+        return CGSize(width: ideal.width, height: min(limit, ceil(ideal.height)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

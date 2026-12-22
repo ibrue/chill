@@ -65,7 +65,7 @@ Starting in 1.0.4, automatic checks and downloads are on by default. Existing pr
 
 Chill shows CPU temperature by default unless you already saved a display preference. Missing values appear as a dash. A stopped fan reads 0 RPM.
 
-Chill refreshes temperatures, fan speeds, power flow and the menu-bar readout every half second while the popup is open. Closing the popup returns monitoring to every two seconds, even with Settings open. macOS can refresh battery measurements less often. The live estimate can change between battery updates. Fan control, Adaptive and history keep their two-second schedule.
+Chill refreshes temperatures, fan speeds, power flow and the menu-bar readout once a second while the popup is open. Closing the popup returns monitoring to every two seconds, even with Settings open, and stops the component power counters. The graph smooths readings over a few seconds. On opening, it shows the last reading as **Updating…** until a new one arrives. macOS can refresh battery measurements less often. The live estimate can change between battery updates. Fan control, Adaptive and history keep their two-second schedule.
 
 Click Chill for Stock, Adaptive, Performance and Max. Use the **Fan profile** menu below the graph for Chill 4°, Chill 8°, custom curves and **Return to Stock**. Stock keeps the original Auto profile ID. Selecting Stock or Adaptive directly pauses enabled app rules until you choose **Resume rules**, even across relaunches. A rule that selects either profile still ends normally when you leave that app.
 
@@ -105,9 +105,9 @@ Leaving a manual profile requests macOS Auto through the existing helper. The st
 
 ## Power and battery
 
-**Power flow** shows recent component estimates against a separate SMC system reading. If the Mac total cannot cover the measured chip, Chill labels the graph **Chip only**. If the component split is unavailable, the graph can still show a measured total. A live estimate expires after three seconds without a fresh reading.
+**Power flow** shows recent component estimates against a separate SMC system reading. If the Mac total cannot cover the measured chip, Chill labels the graph **Chip only**. If the component split is unavailable, the graph can still show a measured total. The graph names the five largest measured draws and combines everything else in **Other**. A live estimate expires after three seconds without a fresh reading.
 
-**Details** separates the graph’s **Other** branch into memory, the memory controller, Neural Engine, other chip activity, backlight and unattributed power where available. Other chip is the chip total minus the identified components. Unattributed includes unmetered loads and differences in sampling time. A dash means a reading was missing, stalled or inconsistent. The backlight estimate uses [PDBR](https://github.com/exelban/stats/blob/master/Modules/Sensors/values.swift) when it fits the available power.
+**Details** lists every reading where available: CPU, GPU, memory, the memory controller, Neural Engine, other chip activity, backlight and unattributed power. Other chip is the chip total minus the identified components. Unattributed includes unmetered loads and differences in sampling time. A dash means a reading was missing, stalled or inconsistent. The backlight estimate uses [PDBR](https://github.com/exelban/stats/blob/master/Modules/Sensors/values.swift) when it fits the available power.
 
 When live counters are unavailable, Power flow and Details fall back to the latest battery reading from macOS and show its age. That reading can stay the same for about a minute.
 

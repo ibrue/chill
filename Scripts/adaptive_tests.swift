@@ -34,7 +34,7 @@ private final class FakeSensorReader: SensorReadingProvider {
             reply = completion
             return
         }
-        let preview = (2...4).contains(times.count)
+        let preview = times.count == 2
         completion(["Tp09": preview ? 107 : 50, "FNum": 1, "F0Ac": Float(times.count), "F0Mx": 6000])
     }
 }
@@ -91,16 +91,16 @@ struct AdaptiveTests {
     static func testPolling() {
         var clock = SensorCadence(start: 8)
         precondition(clock.nextDelay(at: 8, popupVisible: false) == 2)
-        for i in 0...3 {
-            let now = 8 + Double(i) * 0.5
+        for i in 0...1 {
+            let now = 8 + Double(i)
             precondition(!clock.takeControlPoll(at: now))
-            precondition(clock.nextDelay(at: now, popupVisible: true) == 0.5)
+            precondition(clock.nextDelay(at: now, popupVisible: true) == 1)
         }
         precondition(clock.nextDelay(at: 9.75, popupVisible: false) == 0.25)
         precondition(clock.takeControlPoll(at: 10) && clock.controlDue == 12)
         precondition(clock.takeControlPoll(at: 100) && clock.controlDue == 102)
 
-        // Run the production timer against a fake reader. Only the three
+        // Run the production timer against a fake reader. Only the
         // intermediate reads are hot. They must not change the control loop.
         let sensors = SensorManager()
         let reader = FakeSensorReader()
@@ -112,32 +112,35 @@ struct AdaptiveTests {
         engine.switchProfile(.adaptive)
         engine.setBoostEnabled(true)
         let start = Date()
-        sensors.attach(fanController: reader, readFlow: { nil }, powerSource: { .ac })
+        var componentReads: [Bool] = []
+        sensors.attach(fanController: reader, readFlow: { componentReads.append($0); return nil }, powerSource: { .ac })
         sensors.setUIUpdatesEnabled(true, popupVisible: true)
         sensors.setUIUpdatesEnabled(true, popupVisible: true)
         RunLoop.main.run(until: start.addingTimeInterval(1.75))
-        precondition(reader.times.count == 4 && sensors.monitor.fan0 == 4)
-        precondition(sensors.displayedCPU > 80 && sensors.cpuTemp == 50)
+        precondition(reader.times.count == 2 && sensors.monitor.fan0 == 2)
+        precondition(sensors.displayedCPU > 60 && sensors.cpuTemp == 50)
         precondition(sensors.history.samples.count == 1 && !sensors.adaptiveHeat.active)
         precondition(controller.targets.isEmpty && engine.boost == .armed)
         RunLoop.main.run(until: start.addingTimeInterval(2.25))
-        precondition(reader.times.count == 5 && sensors.history.samples.count == 2)
+        precondition(reader.times.count == 3 && sensors.history.samples.count == 2)
         precondition(sensors.cpuTemp == 50 && controller.targets.isEmpty)
         // Settings remains visible. A late popup reply must be discarded.
         reader.delayNext = true
-        RunLoop.main.run(until: start.addingTimeInterval(2.75))
-        precondition(reader.times.count == 6 && reader.reply != nil)
+        RunLoop.main.run(until: start.addingTimeInterval(3.25))
+        precondition(reader.times.count == 4 && reader.reply != nil)
         sensors.setUIUpdatesEnabled(true, popupVisible: false)
         reader.reply?(["Tp09": 115, "F0Ac": 9999])
         reader.reply = nil
-        precondition(sensors.displayedCPU == 50 && sensors.monitor.fan0 == 5)
+        precondition(sensors.displayedCPU == 50 && sensors.monitor.fan0 == 3)
         RunLoop.main.run(until: start.addingTimeInterval(4.4))
-        precondition(reader.times.count == 7 && sensors.monitor.fan0 == 7)
+        precondition(reader.times.count == 5 && sensors.monitor.fan0 == 5)
         sensors.setUIUpdatesEnabled(false)
         let revision = sensors.sensorRevision
         RunLoop.main.run(until: start.addingTimeInterval(6.4))
-        precondition(reader.times.count == 8 && sensors.sensorRevision == revision)
+        precondition(reader.times.count == 6 && sensors.sensorRevision == revision)
         precondition(sensors.history.samples.count == 4 && controller.targets.isEmpty)
+        // The costly component counters are for the open popup only.
+        precondition(componentReads.first == true && componentReads.suffix(2) == [false, false])
         let offsets = reader.times.map { String(format: "%.2f", $0 - reader.times[0]) }
         print("Popup, Settings and background poll times in seconds", offsets)
     }

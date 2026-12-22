@@ -17,7 +17,6 @@ struct TempPill: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 1)
         .accessibilityElement(children: .combine)
-        .animation(.easeInOut(duration: 0.3), value: temp)
     }
 }
 

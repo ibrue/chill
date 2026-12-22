@@ -32,6 +32,19 @@ struct PowerTests {
                               split.chipRemainder, split.backlight, split.remainder]
             precondition(components.compactMap { $0 }.reduce(0, +) == split.total)
         }
+        // Five named draws in a fixed order. The smallest joins the remainders.
+        let ranked = Sample.Split(cpu: 3.87, gpu: 1.45, other: 20.19, memory: 0.91, controller: 2.37,
+                                  neural: 0.99, chipRemainder: 2.09, backlight: 7.05)
+        let top = ranked.topDraws()
+        precondition(top.draws.map(\.component) == [.cpu, .gpu, .controller, .neural, .backlight])
+        precondition(abs(top.rest - 9.78) < 1e-9)
+        precondition(ranked.topDraws(2).draws.map(\.component) == [.cpu, .backlight])
+        for split in [live, full, chip, ranked] {
+            let (draws, rest) = split.topDraws()
+            precondition(draws.count == 5 && abs(draws.reduce(rest) { $0 + $1.watts } - split.total) < 1e-9)
+        }
+        let sparse = Sample.Split(cpu: nil, gpu: 1, other: 13, backlight: 0).topDraws()
+        precondition(sparse.draws.map(\.component) == [.gpu] && sparse.rest == 13)
         precondition(full.total == 28 && full.other == 18 && full.remainder == 9)
         precondition(live.total == 24 && live.remainder == 5)
         precondition(reading(100.5).chipEstimate(since: zero)?.total == 32)
@@ -117,6 +130,42 @@ struct PowerTests {
             }
             precondition(resumed.livePower?.cpu == 3 && resumed.snapshot?.components == nil)
         }
+        testDisplay(live: live, chip: chip, at: now)
         print("Power tests passed for stalled, reset and missing counters, provider isolation, totals and stale battery data")
+    }
+    /// Reopening keeps the last graph, brief dropouts don't change its shape
+    /// and smoothed parts still add up.
+    static func testDisplay(live: ComponentEnergy.Split, chip: ComponentEnergy.Split, at now: Date) {
+        func at(_ offset: Double) -> Date { now.addingTimeInterval(offset) }
+        func sample(_ split: ComponentEnergy.Split?, _ offset: Double) -> PowerSample {
+            PowerSample(livePower: split, liveUpdatedAt: at(offset))
+        }
+        var display = PowerDisplay()
+        precondition(display.isOpening(at: now) && display.reading(at: now) == nil)
+        display.record(sample(live, 0), at: at(0))
+        display.open(at: at(600))
+        precondition(display.reading(at: at(600)) == live && !display.isLive(at: at(600)))
+        precondition(display.reading(at: at(602)) == nil && !display.isOpening(at: at(602)))
+        // Never blend with a reading from before the popup was closed.
+        let busy = ComponentEnergy.Split(cpu: 28, gpu: 2, other: 14, memory: 1, controller: 2, neural: 1,
+                                         chipRemainder: 2, backlight: nil)
+        display.record(sample(busy, 600.4), at: at(600.4))
+        precondition(display.split == busy && !display.isOpening(at: at(600.4)))
+        display.record(sample(live, 601.4), at: at(601.4))
+        let mixed = display.split!
+        precondition(abs(mixed.cpu! - 20) < 1e-9 && abs(mixed.backlight! - 1.2) < 1e-9)
+        precondition(abs(mixed.total - (busy.total * 0.6 + live.total * 0.4)) < 1e-9)
+        let parts = [mixed.cpu, mixed.gpu, mixed.memory, mixed.controller, mixed.neural,
+                     mixed.chipRemainder, mixed.backlight, mixed.remainder].compactMap { $0 }
+        precondition(abs(parts.reduce(0, +) - mixed.total) < 1e-9)
+        display.record(sample(chip, 602.4), at: at(602.4))
+        display.record(sample(nil, 603), at: at(603))
+        display.record(nil, at: at(603))
+        precondition(display.reading(at: at(603)) == mixed)
+        precondition(display.reading(at: at(604.5)) == nil)
+        display.record(sample(chip, 604.5), at: at(604.5))
+        precondition(display.reading(at: at(604.5)) == chip)
+        display.clear()
+        precondition(display.reading(at: at(604.5)) == nil)
     }
 }

@@ -6,20 +6,32 @@ actor PowerFlowReader {
     private lazy var meter = ComponentMeter()
     private var history = ComponentHistory()
 
-    func read() -> PowerSample {
-        history.sample(Self.snapshot(), at: Date()) { meter?.read() }
+    /// The component counters cost far more than the battery reading and only
+    /// feed the popup. Fan control and Adaptive never need them.
+    func read(components: Bool = true) -> PowerSample {
+        history.sample(Self.snapshot(), at: Date()) { components ? meter?.read() : nil }
     }
 
     private static func snapshot() -> PowerFlow? {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         guard service != IO_OBJECT_NULL else { return nil }
         defer { IOObjectRelease(service) }
-        var properties: Unmanaged<CFMutableDictionary>?
-        guard IORegistryEntryCreateCFProperties(service, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-              let values = properties?.takeRetainedValue() as? [String: Any],
-              let telemetry = values["PowerTelemetryData"] as? [String: Any],
-              let external = values["ExternalConnected"] as? Bool else { return nil }
-        let updated = (values["UpdateTime"] as? TimeInterval).map(Date.init(timeIntervalSince1970:))
-        return PowerFlow(telemetry: telemetry, external: external, updatedAt: updated)
+        func value(_ key: String) -> Any? {
+            IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        }
+        // Copying the whole battery dictionary costs four times as much. Retry
+        // once if macOS published a new snapshot between these reads.
+        var time = value("UpdateTime") as? TimeInterval
+        for _ in 0..<2 {
+            guard let telemetry = value("PowerTelemetryData") as? [String: Any],
+                  let external = value("ExternalConnected") as? Bool else { return nil }
+            let after = value("UpdateTime") as? TimeInterval
+            if after == time {
+                return PowerFlow(telemetry: telemetry, external: external,
+                                 updatedAt: time.map(Date.init(timeIntervalSince1970:)))
+            }
+            time = after
+        }
+        return nil
     }
 }

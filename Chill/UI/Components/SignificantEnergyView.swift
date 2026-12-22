@@ -34,6 +34,9 @@ struct SignificantEnergyView: View {
             guard expanded else { return }
             // The popup is transient. Discard samples on close or collapse.
             var monitor = AppEnergy()
+            // A short first interval gives a quick answer. Scanning every
+            // process is costly, so slow down after that.
+            var delay = 0.5
             while !Task.isCancelled {
                 let apps = NSWorkspace.shared.runningApplications
                     .filter { $0.processIdentifier > 1 && !$0.isTerminated }
@@ -43,7 +46,8 @@ struct SignificantEnergyView: View {
                 let counters = await AppEnergyReader.read(apps: apps)
                 guard !Task.isCancelled else { return }
                 state = monitor.record(counters, at: Date(timeIntervalSinceReferenceDate: ProcessInfo.processInfo.systemUptime))
-                try? await Task.sleep(for: .seconds(SensorCadence.popup))
+                try? await Task.sleep(for: .seconds(delay))
+                delay = 2
             }
         }
     }

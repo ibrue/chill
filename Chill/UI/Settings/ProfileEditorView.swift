@@ -148,7 +148,7 @@ struct ProfileEditorView: View {
                 Button("Restore Defaults") {
                     draft = original
                 }
-                .disabled(draft == original)
+                .disabled(draft.hasSameSettings(as: original))
             }
 
             Spacer()

@@ -26,6 +26,28 @@ final class ProfileEngine {
     private(set) var boost: BoostState = .off
     private(set) var lastBoostFailure: (date: Date, reason: String)?
     private(set) var manualFailure: String?
+    /// Why the selected profile is not driving the fans at the moment.
+    private(set) var controlPause: String?
+
+    func pauseControl(_ reason: String?) {
+        guard controlPause != reason else { return }
+        controlPause = reason
+        guard let reason else { return }
+        Logger(subsystem: ChillConstants.appBundleID, category: "FanControl")
+            .error("Fan control paused. \(reason, privacy: .public)")
+    }
+
+    /// Records a boost that will be tried again, without clearing the choice.
+    func noteBoostInterruption(_ reason: String) {
+        lastBoostFailure = (Date(), reason)
+        Logger(subsystem: ChillConstants.appBundleID, category: "AutoBoost")
+            .error("Auto Boost interrupted, will retry. \(reason, privacy: .public)")
+    }
+
+    /// Edits to the selected profile apply from the next sensor poll.
+    func profileSaved(_ profile: FanProfile) {
+        if selectedProfile.id == profile.id { selectedProfile = profile }
+    }
 
     func rejectManualProfile(fan: Int?) {
         guard !activeProfile.usesAutomaticFanControl else { return }
@@ -210,9 +232,11 @@ final class ProfileEngine {
         let profile = activeProfile
 
         // Pick primary sensor value
-        let temp = sensors.value(for: profile.primarySensor)
+        let temp = sensors.controlTemperature(for: profile.primarySensor) ?? 0
 
-        var targetRPM = computeTargetRPM(for: temp, maxRPM: fanMax, profile: profile)
+        // No curve may hold the fans back once the Mac is this hot.
+        var targetRPM = sensors.overheated ? fanMax
+            : computeTargetRPM(for: temp, maxRPM: fanMax, profile: profile)
 
         // Apply hysteresis: only allow RPM increases immediately,
         // but delay decreases by checking elapsed time

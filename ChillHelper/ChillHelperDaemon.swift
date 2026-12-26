@@ -40,20 +40,25 @@ class ChillHelperDaemon: NSObject {
 
     private struct Takeover {
         let id = UUID()
-        let deadline: ContinuousClock.Instant
+        // Time asleep must not use up the handoff.
+        var deadline: SuspendingClock.Instant
         var targets: [Int: Float] = [:]
         /// Set when a target is first written. Cleared if the mode is lost.
-        var targetDeadlines: [Int: ContinuousClock.Instant] = [:]
+        var targetDeadlines: [Int: SuspendingClock.Instant] = [:]
         var replies: [(Bool) -> Void] = []
     }
     private var takeover: Takeover?
     private let handoffTimeout: Duration
     private let targetTimeout: Duration
+    private let appSilenceTimeout: Duration
+    private var lastAppContact = SuspendingClock.now
 
     private var maintainTimer: DispatchSourceTimer?
     private var maintainTicks = 0
     private var holdsUnlock = false
     private var reclaimLogged: Set<Int> = []
+    /// When macOS took a fan that should be manual.
+    private var reclaimedSince: SuspendingClock.Instant?
     private var connectedClients: Set<UUID> = []
     private var terminationSources: [DispatchSourceSignal] = []
 
@@ -67,12 +72,14 @@ class ChillHelperDaemon: NSObject {
 
     init(smc: SMCBridgeHelper, model: String = "",
          handoffTimeout: Duration = ChillConstants.fanHandoffTimeout,
-         targetTimeout: Duration = ChillConstants.fanTargetTimeout) {
+         targetTimeout: Duration = ChillConstants.fanTargetTimeout,
+         appSilenceTimeout: Duration = ChillConstants.appSilenceTimeout) {
         self.smc = smc
         gpuMonitor = SupplementalGPUReader(model: model)
         cpuCandidates = SMCKey.cpuCoreSensors(model: model)
         self.handoffTimeout = handoffTimeout
         self.targetTimeout = targetTimeout
+        self.appSilenceTimeout = appSilenceTimeout
         super.init()
     }
 
@@ -156,10 +163,13 @@ class ChillHelperDaemon: NSObject {
         )
     }
 
-    private func systemPowerStateChanged() {
+    func systemPowerStateChanged() {
         controlQueue.async {
             if self.takeover != nil {
-                self.abandonTakeover(.cancelled)
+                // Firmware may have cleared the unlock. The poll sets it again,
+                // so give macOS a full handoff from here.
+                Self.logger.info("Power state changed during a fan handoff; restarting its timer")
+                self.takeover?.deadline = .now + self.handoffTimeout
                 return
             }
             guard self.shouldHoldUnlock else { return }
@@ -190,11 +200,20 @@ class ChillHelperDaemon: NSObject {
     private func stopMaintainLoop() {
         maintainTimer?.cancel()
         maintainTimer = nil
+        reclaimedSince = nil
     }
 
     private func maintain() {
         guard shouldHoldUnlock else {
             stopMaintainLoop()
+            return
+        }
+        // A frozen app keeps its connection open, so its fans would stay at
+        // the last speed however hot the Mac gets.
+        guard SuspendingClock.now - lastAppContact < appSilenceTimeout else {
+            Self.logger.error("The app stopped responding; returning fans to macOS")
+            _ = returnToAuto()
+            lastFailure = .appSilent
             return
         }
         if holdsUnlock, case .recovered = smc.maintainUnlock() {
@@ -214,15 +233,30 @@ class ChillHelperDaemon: NSObject {
 
     private func verifyManualState() {
         let fans = [(0, currentFan0Mode, currentFan0Target), (1, currentFan1Mode, currentFan1Target)]
+        var reclaimed = false
         for (index, wantManual, target) in fans where wantManual {
             guard smc.isManual(fanIndex: index) == false else {
                 reclaimLogged.remove(index)
                 continue
             }
+            reclaimed = true
             if reclaimLogged.insert(index).inserted {
                 Self.logger.info("Fan \(index) was reclaimed by macOS; reapplying manual mode")
             }
             _ = smc.reapplyManual(fanIndex: index, targetRPM: target)
+        }
+        guard reclaimed else {
+            reclaimedSince = nil
+            return
+        }
+        // Holding the unlock without the fans leaves neither side in charge.
+        // Let go, and the app sees that on its next poll.
+        let since = reclaimedSince ?? .now
+        reclaimedSince = since
+        if SuspendingClock.now - since >= handoffTimeout {
+            Self.logger.error("macOS kept the fans; giving up manual control")
+            _ = returnToAuto()
+            lastFailure = .modeRejected
         }
     }
 
@@ -278,7 +312,7 @@ class ChillHelperDaemon: NSObject {
     /// sensor reads and Auto requests still get through.
     private func pollTakeover(_ id: UUID) {
         guard var pending = takeover, pending.id == id else { return }
-        let now = ContinuousClock.now
+        let now = SuspendingClock.now
         if smc.needsUnlock, !smc.isUnlocked { _ = smc.maintainUnlock() }
         var waiting = false
         for (index, target) in pending.targets.sorted(by: { $0.key < $1.key }) {
@@ -324,6 +358,7 @@ class ChillHelperDaemon: NSObject {
 
     func setFanMode(manual: Bool, fanIndex: Int, targetRPM: Float, reply: @escaping (Bool) -> Void) {
         controlQueue.async {
+            self.lastAppContact = .now
             guard (0...1).contains(fanIndex) else {
                 reply(false)
                 return
@@ -403,6 +438,7 @@ class ChillHelperDaemon: NSObject {
 
     func readSensors(reply: @escaping ([String: Float]) -> Void) {
         controlQueue.async {
+            self.lastAppContact = .now
             var readings: [String: Float] = [:]
             for sensor in SMCKey.temperatureSensors {
                 if let value = self.readTemperature(sensor) {
@@ -438,6 +474,7 @@ class ChillHelperDaemon: NSObject {
             if readings.keys.contains(where: { !SupplementalGPUReader.candidates.contains($0) }) {
                 readings[ChillConstants.helperRoot] = geteuid() == 0 ? 1 : 0
                 readings[ChillConstants.helperResetPending] = self.awaitingAutoReset ? 1 : 0
+                readings[ChillConstants.helperManual] = self.needsControl ? 1 : 0
                 readings[ChillConstants.helperLastFailure] = self.lastFailure.map { Float($0.rawValue) }
             }
             reply(readings)

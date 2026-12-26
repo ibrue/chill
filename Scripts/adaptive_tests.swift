@@ -4,6 +4,7 @@ import Foundation
 private final class FakeController: FanControlling {
     var hasAutoAcknowledgement = true
     var isHelperConnected = true
+    var isManualMode = false
     var activeProfileName = ""
     var targets: [Float] = []
     var releases = 0
@@ -12,11 +13,16 @@ private final class FakeController: FanControlling {
     func setFanMode(manual: Bool, fanIndex: Int, targetRPM: Float, completion: @escaping (Bool) -> Void) {
         precondition(manual)
         targets.append(targetRPM)
-        if deferReplies { replies.append(completion) } else { completion(true) }
+        let reply: (Bool) -> Void = { accepted in
+            if accepted { self.isManualMode = true }
+            completion(accepted)
+        }
+        if deferReplies { replies.append(reply) } else { reply(true) }
     }
 
     func setAutoMode(completion: @escaping (Bool) -> Void) {
         releases += 1
+        isManualMode = false
         completion(true)
     }
 }
@@ -748,10 +754,11 @@ struct AdaptiveTests {
         precondition(controller.targets == [2700, 3600, 3000, 4000, 6000, 8000])
         controller.replies.removeLast()(true)
         controller.replies.removeFirst()(false)
-        precondition(engine.boost == .failed && controller.releases == 2)
+        // It worked before, so it stays armed and waits before trying again.
+        precondition(engine.boost == .armed && controller.releases == 2)
         controller.replies.forEach { $0(true) }
         poll(107)
-        precondition(controller.targets.count == 6 && engine.boost == .failed)
+        precondition(controller.targets.count == 6 && engine.boost == .armed)
     }
 
     static func testBoost() {
@@ -839,16 +846,20 @@ struct AdaptiveTests {
         controller.hasAutoAcknowledgement = true
         poll(["Tp09": 99, "FNum": 1, "F0Ac": 0, "F0Mx": 5600])
         precondition(controller.targets.last == 5600 && engine.boost == .active)
+        func enableAgain() {
+            engine.setBoostEnabled(false)
+            engine.setBoostEnabled(true)
+        }
         sensors.didWake()
-        precondition(engine.boost == .failed && controller.releases == 7)
-        engine.setBoostEnabled(true)
+        precondition(engine.boost == .armed && controller.releases == 7)
+        enableAgain()
         poll(hot)
         controller.isHelperConnected = false
         poll(hot)
-        precondition(engine.boost == .failed && controller.releases == 8)
+        precondition(engine.boost == .armed && controller.releases == 8)
         precondition(engine.lastBoostFailure?.reason == "Helper disconnected")
         controller.isHelperConnected = true
-        engine.setBoostEnabled(true)
+        enableAgain()
         poll(hot)
         var changed = hot
         changed["F1Mx"] = 7000
@@ -858,9 +869,9 @@ struct AdaptiveTests {
         engine.setBoostEnabled(true)
         poll(hot)
         sensors.invalidateMonitoring(at: now)
-        precondition(controller.releases == 10 && engine.boost == .failed)
+        precondition(controller.releases == 10 && engine.boost == .armed)
         precondition(engine.lastBoostFailure?.reason == "Sensor readings lost or stale")
-        engine.setBoostEnabled(true)
+        enableAgain()
         for _ in 0..<2 { poll(["Tp09": 86, "FNum": 1, "F0Ac": 0, "F0Mx": 5600]) }
         precondition(engine.boost == .armed)
         poll(["Tp09": 86, "FNum": 1, "F0Ac": 0, "F0Mx": 5600])
@@ -877,7 +888,8 @@ struct AdaptiveTests {
         let appliers = [stalled, silent].map { controller in
             let sensors = SensorManager()
             let engine = ProfileEngine()
-            let applier = ProfileApplier(sensorManager: sensors, profileEngine: engine, fanController: controller)
+            let applier = ProfileApplier(sensorManager: sensors, profileEngine: engine, fanController: controller,
+                                         commandLimit: 9)
             applier.start()
             engine.switchProfile(.adaptive)
             engine.setBoostEnabled(true)
@@ -891,25 +903,25 @@ struct AdaptiveTests {
         manual.deferReplies = true
         manualSensors.cpuTemp = 50
         manualSensors.fanCount = 2
-        let apply = ProfileApplier(sensorManager: manualSensors, profileEngine: manualEngine, fanController: manual)
+        let apply = ProfileApplier(sensorManager: manualSensors, profileEngine: manualEngine, fanController: manual,
+                                   commandLimit: 9)
         apply.start()
         manualEngine.switchProfile(.maximum)
         manual.replies.removeFirst()(true)
         RunLoop.main.run(until: Date().addingTimeInterval(6.5))
-        // An established boost gets six seconds. A first command gets 14.
-        precondition(appliers[0].1.boost == .failed && appliers[1].1.boost == .starting)
+        // Polls may be six seconds apart. A command gets longer.
+        precondition(ChillConstants.fanCommandDeadline > 22)
+        precondition(appliers[0].1.boost == .armed && appliers[1].1.boost == .starting)
         precondition(manualEngine.activeProfile == .maximum)
-        RunLoop.main.run(until: Date().addingTimeInterval(8))
+        RunLoop.main.run(until: Date().addingTimeInterval(3.5))
         precondition(manualEngine.activeProfile == .auto && manual.releases == 2)
         precondition(manualEngine.manualFailure?.contains("timed out") == true)
         manual.replies.removeFirst()(true)
         precondition(manualEngine.activeProfile == .auto && manual.releases == 2)
         apply.stop()
         silent.replies.removeFirst()(true)
-        for (applier, engine) in appliers {
-            precondition(engine.boost == .failed)
-            applier.stop()
-        }
+        precondition(appliers[0].1.boost == .armed && appliers[1].1.boost == .failed)
+        appliers.forEach { $0.0.stop() }
         precondition(stalled.releases == 2 && silent.releases == 2)
         precondition(appliers[0].1.lastBoostFailure?.reason == "Sensor poll timed out")
         precondition(appliers[1].1.lastBoostFailure?.reason == "Fan command timed out")

@@ -2,7 +2,7 @@ import Foundation
 
 /// Why the helper last refused or abandoned manual control. Diagnostics only.
 enum FanFailure: Int {
-    case notAutomatic = 1, unlockRejected, modeRejected, targetRejected, cancelled
+    case notAutomatic = 1, unlockRejected, modeRejected, targetRejected, cancelled, appSilent
 
     var description: String {
         switch self {
@@ -11,6 +11,7 @@ enum FanFailure: Int {
         case .modeRejected: return "manual mode was not accepted in time"
         case .targetRejected: return "target RPM did not read back"
         case .cancelled: return "request cancelled before macOS released the fans"
+        case .appSilent: return "the app stopped responding"
         }
     }
 }
@@ -26,20 +27,31 @@ enum ChillConstants {
     static let helperResetPending = "chill.helper.awaitingAutoReset"
 
     static let helperLastFailure = "chill.helper.lastFanFailure"
+    /// 1 while the helper is holding any fan in manual mode.
+    static let helperManual = "chill.helper.manualControl"
 
-    /// An M4 Pro takes 6 to 8 seconds to yield its fans after the unlock.
-    static let fanHandoffTimeout: Duration = .seconds(10)
+    /// An M4 Pro usually yields its fans 6 to 8 seconds after the unlock, but
+    /// has taken over 10 when macOS had only just got them back.
+    static let fanHandoffTimeout: Duration = .seconds(20)
     /// The firmware acknowledges a target before the register shows it.
     static let fanTargetTimeout: Duration = .seconds(2)
     /// The app must outwait both helper limits before calling a reply lost.
-    static let fanTakeoverDeadline: Double = 14
-    static let fanCommandDeadline: Double = 6
+    /// Any command can need a full handoff, because macOS takes the fans back
+    /// during sleep.
+    static let fanCommandDeadline: Double = 24
+    /// Longest gap between sensor polls while a boost is running.
+    static let boostPollDeadline: Double = 6
+    /// Release manual control when no usable temperature arrives for this long.
+    static let temperatureDeadline: Double = 10
+    /// The app polls every two seconds. A longer silence means it has frozen.
+    static let appSilenceTimeout: Duration = .seconds(20)
 
     static func sensorValues(_ reply: [String: Float]) -> [String: Float] {
         var sensors = reply
         sensors.removeValue(forKey: helperRoot)
         sensors.removeValue(forKey: helperResetPending)
         sensors.removeValue(forKey: helperLastFailure)
+        sensors.removeValue(forKey: helperManual)
         return sensors
     }
 

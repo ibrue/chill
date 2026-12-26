@@ -380,8 +380,7 @@ private struct ProfilesSettingsPage: View {
                         primaryAction: { previewProfile = profile },
                         secondaryActionTitle: "Duplicate",
                         secondaryAction: {
-                            editingProfile = settingsStore.duplicateProfile(profile)
-                            appMonitor.reloadRulesAndEvaluate()
+                            editingProfile = settingsStore.copyOfProfile(profile)
                         }
                     )
                 }
@@ -404,8 +403,7 @@ private struct ProfilesSettingsPage: View {
                             primaryAction: { editingProfile = profile },
                             secondaryActionTitle: "Duplicate",
                             secondaryAction: {
-                                editingProfile = settingsStore.duplicateProfile(profile)
-                                appMonitor.reloadRulesAndEvaluate()
+                                editingProfile = settingsStore.copyOfProfile(profile)
                             },
                             destructiveActionTitle: "Delete",
                             destructiveAction: {
@@ -421,8 +419,8 @@ private struct ProfilesSettingsPage: View {
             }
         }
         .sheet(item: $editingProfile) { profile in
-            ProfileEditorView(profile: profile) { saved in
-                _ = settingsStore.saveProfile(saved)
+            ProfileEditorView(profile: profile, isNew: settingsStore.profile(withID: profile.id) == nil) { saved in
+                profileEngine.profileSaved(settingsStore.saveProfile(saved))
                 appMonitor.reloadRulesAndEvaluate()
             }
         }
@@ -629,6 +627,9 @@ private struct DiagnosticsSettingsPage: View {
                     if let failure = profileEngine.lastBoostFailure {
                         InfoRow(label: "Last boost stop", value: "\(failure.date.formatted(date: .omitted, time: .standard)) · \(failure.reason)")
                     }
+                    if let pause = profileEngine.controlPause {
+                        InfoRow(label: "Fan control paused", value: pause)
+                    }
                     if let failure = profileEngine.manualFailure {
                         InfoRow(label: "Manual control", value: failure)
                     }
@@ -650,14 +651,6 @@ private struct DiagnosticsSettingsPage: View {
                         } label: {
                             Label("Reset Fans to Auto", systemImage: "arrow.counterclockwise")
                         }
-
-                        if let diagnosticsURL {
-                            Button {
-                                NSWorkspace.shared.activateFileViewerSelecting([diagnosticsURL])
-                            } label: {
-                                Label("Reveal Diagnostics", systemImage: "doc.text.magnifyingglass")
-                            }
-                        }
                     }
 
                     Text(fanController.controlStatus)
@@ -666,15 +659,6 @@ private struct DiagnosticsSettingsPage: View {
                 }
             }
         }
-    }
-
-    private var diagnosticsURL: URL? {
-        let candidates = [
-            URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/Chill"),
-            URL(fileURLWithPath: "/tmp/chill-release-smoke.log"),
-            URL(fileURLWithPath: "/tmp/chill-icon-smoke.log"),
-        ]
-        return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
     }
 }
 

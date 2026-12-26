@@ -109,9 +109,9 @@ struct OnboardingView: View {
     }
 
     private var menuBarStep: some View {
-        stepScaffold(symbol: "menubar.arrow.up.rectangle", title: "Up in your menu bar", subtitle: "Look for the thermometer") {
+        stepScaffold(symbol: "menubar.arrow.up.rectangle", title: "Up in your menu bar", subtitle: "Look for the snowflake") {
             VStack(spacing: 12) {
-                Text("Click the thermometer icon near your clock to see live temperatures and fan speeds, and to switch profiles. Chill runs quietly in the background.")
+                Text("Click the snowflake icon near your clock to see live temperatures and fan speeds, and to switch profiles. Chill runs quietly in the background.")
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                 if sensorManager.isFanless {

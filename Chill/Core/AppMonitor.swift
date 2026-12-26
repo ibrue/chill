@@ -8,12 +8,19 @@ final class AppMonitor {
     private let settingsStore: ChillSettingsStore
     private let profileEngine: ProfileEngine
     private var appRules: [AppRule] = []
+    /// The app the user is working in. Opening Chill does not change it.
+    private var currentApp: String?
+    private let ownBundleID: String
 
-    init(settingsStore: ChillSettingsStore, profileEngine: ProfileEngine) {
+    init(settingsStore: ChillSettingsStore, profileEngine: ProfileEngine,
+         ownBundleID: String = Bundle.main.bundleIdentifier ?? ChillConstants.appBundleID,
+         frontmostApp: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier) {
+        self.ownBundleID = ownBundleID
         self.settingsStore = settingsStore
         self.profileEngine = profileEngine
-        reloadRules()
         setupNotifications()
+        if frontmostApp != ownBundleID { currentApp = frontmostApp }
+        reloadRulesAndEvaluate()
     }
 
     deinit {
@@ -36,6 +43,13 @@ final class AppMonitor {
             name: NSWorkspace.didDeactivateApplicationNotification,
             object: nil
         )
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(appDidTerminate),
+            name: NSWorkspace.didTerminateApplicationNotification,
+            object: nil
+        )
     }
 
     // MARK: - Rule Management
@@ -47,8 +61,8 @@ final class AppMonitor {
 
     func reloadRulesAndEvaluate() {
         reloadRules()
-        if let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
-            checkAndApplyRules(for: bundleID)
+        if let currentApp {
+            checkAndApplyRules(for: currentApp)
         } else {
             clearRuleOverride()
         }
@@ -68,12 +82,32 @@ final class AppMonitor {
             return
         }
 
-        let bundleID = app.bundleIdentifier ?? ""
+        activated(app.bundleIdentifier ?? "")
+    }
+
+    func activated(_ bundleID: String) {
+        guard bundleID != ownBundleID else { return }
+        currentApp = bundleID
         checkAndApplyRules(for: bundleID)
+    }
+
+    /// The app can quit while Chill is in front, with no other app activating.
+    @objc private func appDidTerminate(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        if let bundleID = app?.bundleIdentifier { terminated(bundleID) }
+    }
+
+    func terminated(_ bundleID: String) {
+        guard bundleID == currentApp,
+              NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).allSatisfy(\.isTerminated)
+        else { return }
+        currentApp = nil
+        clearRuleOverride()
     }
 
     @objc private func appDidDeactivate(_ notification: Notification) {
         if NSWorkspace.shared.frontmostApplication == nil {
+            currentApp = nil
             clearRuleOverride()
         }
     }

@@ -111,6 +111,9 @@ struct PopoverView: View {
             if let failure = profileEngine.manualFailure, profileEngine.activeProfile == .auto {
                 Text(failure).font(Brand.labelFont).foregroundStyle(Brand.warmText)
             }
+            if let pause = profileEngine.controlPause {
+                Text("Fan control paused · \(pause)").font(Brand.labelFont).foregroundStyle(Brand.warmText)
+            }
             if profileEngine.activeProfile.isAdaptive {
                 AdaptiveSummary()
             }
@@ -266,7 +269,7 @@ private struct AdaptiveSummary: View {
                 .toggleStyle(.switch).controlSize(.small)
                 .fixedSize()
                 .disabled(!engine.boost.enabled && !ready)
-                .help("Ramp up after 4 seconds at 81°C and request full speed at 95°C. Return to macOS Auto after cooling. Chill remembers your choice when you select Adaptive again. Sleep stops boosting. A failure clears the choice.")
+                .help("Ramp up after 4 seconds at 81°C and request full speed at 95°C. Return to macOS Auto after cooling. Chill remembers your choice when you select Adaptive again. Sleep stops boosting. If control is interrupted, Chill tries again up to three times in ten minutes.")
         }
         .font(.system(size: 12))
     }

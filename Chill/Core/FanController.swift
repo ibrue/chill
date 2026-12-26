@@ -158,6 +158,15 @@ final class FanController: NSObject {
         }
     }
 
+    /// Main is blocked while the app quits, so never wait for it here.
+    func releaseOnQuit(timeout: TimeInterval) {
+        let done = DispatchSemaphore(value: 0)
+        guard let proxy = connection?.remoteObjectProxyWithErrorHandler({ _ in done.signal() })
+                as? ChillXPCProtocol else { return }
+        proxy.setAutoMode { _ in done.signal() }
+        _ = done.wait(timeout: .now() + timeout)
+    }
+
     /// Return to auto mode
     func setAutoMode(completion: @escaping (Bool) -> Void) {
         commandGeneration &+= 1
@@ -199,8 +208,16 @@ final class FanController: NSObject {
             return
         }
 
+        let generation = commandGeneration
+        let currentConnection = connection
         proxy.readSensors { readings in
             DispatchQueue.main.async {
+                // The helper can release the fans on its own. Notice that, so
+                // the profile takes control again.
+                if readings[ChillConstants.helperManual] == 0, self.isManualMode, !self.requestingManual,
+                   generation == self.commandGeneration, currentConnection === self.connection {
+                    self.isManualMode = false
+                }
                 completion(readings)
             }
         }

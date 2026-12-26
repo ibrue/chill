@@ -39,7 +39,7 @@ Chill is a sophisticated fan control application that:
 5. **Launch the App**
    ```bash
    ./run.sh
-   # App appears in menu bar (thermometer icon)
+   # App appears in menu bar (snowflake icon)
    ```
 
 ## Documentation Files

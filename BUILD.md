@@ -111,7 +111,7 @@ Navigate to Xcode's build output and double-click `Chill.app`, or:
 open ~/Library/Developer/Xcode/DerivedData/Chill-*/Build/Products/Release/Chill.app
 ```
 
-The app will appear in your menu bar (thermometer icon).
+The app will appear in your menu bar (snowflake icon).
 
 ## Verification
 

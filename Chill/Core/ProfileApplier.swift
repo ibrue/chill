@@ -5,11 +5,27 @@ protocol FanControlling: AnyObject {
     var activeProfileName: String { get set }
     var hasAutoAcknowledgement: Bool { get }
     var isHelperConnected: Bool { get }
+    var isManualMode: Bool { get }
     func setFanMode(manual: Bool, fanIndex: Int, targetRPM: Float, completion: @escaping (Bool) -> Void)
     func setAutoMode(completion: @escaping (Bool) -> Void)
 }
 
 extension FanController: FanControlling {}
+
+/// Limits automatic retries, so a Mac that keeps refusing control settles on
+/// macOS Auto instead of switching back and forth.
+struct RecoveryBudget {
+    static let limit = 3
+    static let window: TimeInterval = 600
+    private var recent: [TimeInterval] = []
+
+    mutating func claim(at uptime: TimeInterval) -> Bool {
+        recent.removeAll { uptime - $0 >= Self.window }
+        guard recent.count < Self.limit else { return false }
+        recent.append(uptime)
+        return true
+    }
+}
 
 /// Bridges sensor readings + active profile to fan writes via the helper.
 ///
@@ -29,20 +45,40 @@ final class ProfileApplier {
     private var commandInFlight = false
     private var profileGeneration: UInt64 = 0
     private var manualDeadline: DispatchWorkItem?
+    /// True from the first manual request until Auto is requested.
+    private var holdsManual = false
+    /// Control has worked since this profile was selected. Only then is a
+    /// later failure worth retrying.
+    private var manualConfirmed = false
+    private var manualRecovery = RecoveryBudget()
+    private var manualRetry: DispatchWorkItem?
+    private var temperatureDeadline: DispatchWorkItem?
+    private var activity: NSObjectProtocol?
     private var pendingTargets: [Float]?
     private var boostRamp: AdaptiveBoostRamp?
     private var outstandingBoostCommands = 0
     private var boostUsesGPU = false
     private var boostGeneration: UInt64 = 0
     private var boostDeadline: DispatchWorkItem?
+    private var boostConfirmed = false
+    private var boostRecovery = RecoveryBudget()
+    private var boostRetryAt: TimeInterval = 0
+    private let recoveryDelay: TimeInterval
+    private let commandLimit: TimeInterval
+    private let temperatureLimit: TimeInterval
 
     /// Small curve movements accumulate until they are meaningful to the fan.
     private let minimumTargetChange: Float = 50
 
-    init(sensorManager: SensorManager, profileEngine: ProfileEngine, fanController: FanControlling) {
+    init(sensorManager: SensorManager, profileEngine: ProfileEngine, fanController: FanControlling,
+         recoveryDelay: TimeInterval = 30, commandLimit: TimeInterval = ChillConstants.fanCommandDeadline,
+         temperatureLimit: TimeInterval = ChillConstants.temperatureDeadline) {
         self.sensorManager = sensorManager
         self.profileEngine = profileEngine
         self.fanController = fanController
+        self.recoveryDelay = recoveryDelay
+        self.commandLimit = commandLimit
+        self.temperatureLimit = temperatureLimit
     }
 
     func start() {
@@ -56,7 +92,7 @@ final class ProfileApplier {
                 self?.activeProfileChanged()
             },
             center.addObserver(forName: .chillMonitorUnavailable, object: sensorManager, queue: .main) { [weak self] _ in
-                self?.endBoost(.failed, failure: "Sensor readings lost or stale")
+                self?.endBoost(.failed, failure: "Sensor readings lost or stale", recoverable: true)
             },
             center.addObserver(forName: .chillBoostDisabled, object: profileEngine, queue: .main) { [weak self] _ in
                 self?.endBoost(.off)
@@ -66,32 +102,94 @@ final class ProfileApplier {
     }
 
     func stop(releasingOnQuit: Bool = false) {
-        profileGeneration &+= 1
-        manualDeadline?.cancel()
-        commandInFlight = false
+        cancelManualCommands()
+        holdsManual = false
+        manualRetry?.cancel()
+        manualRetry = nil
         let center = NotificationCenter.default
         observers.forEach(center.removeObserver)
         observers.removeAll()
-        pendingTargets = nil
         // AppDelegate already performs a synchronous Auto request on quit.
         endBoost(.off, release: !releasingOnQuit)
+        updateActivity()
+    }
+
+    /// macOS slows the timers of idle background apps. That would delay sensor
+    /// polls while Chill is the one controlling the fans.
+    private func updateActivity() {
+        let needed = holdsManual || boostRamp != nil
+        if needed, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep, reason: "Controlling the fans")
+        } else if !needed, let activity {
+            ProcessInfo.processInfo.endActivity(activity)
+            self.activity = nil
+        }
+    }
+
+    private func cancelManualCommands() {
+        profileGeneration &+= 1
+        manualDeadline?.cancel()
+        temperatureDeadline?.cancel()
+        commandInFlight = false
+        pendingTargets = nil
+        lastSentTargets = nil
+        lastComputedRPM = nil
+    }
+
+    /// Hand the fans to macOS but keep the profile selected.
+    private func pauseManual(_ reason: String) {
+        cancelManualCommands()
+        holdsManual = false
+        updateActivity()
+        profileEngine.pauseControl(reason)
+        fanController.setAutoMode { _ in }
+    }
+
+    /// Control that worked before usually comes back, for example after sleep.
+    /// A profile that never took control goes straight to Stock.
+    private func manualFailed(fan: Int?) {
+        guard manualConfirmed, manualRecovery.claim(at: ProcessInfo.processInfo.systemUptime) else {
+            profileEngine.rejectManualProfile(fan: fan)
+            return
+        }
+        pauseManual((fan.map { "Fan \($0) control unconfirmed" } ?? "Fan command timed out") + " · trying again")
+        let retry = DispatchWorkItem { [weak self] in
+            self?.manualRetry = nil
+            self?.applyCurrentReading(force: true)
+        }
+        manualRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + recoveryDelay, execute: retry)
+    }
+
+    /// Never hold a fan at an old speed without a temperature to justify it.
+    private func refreshTemperatureDeadline() {
+        temperatureDeadline?.cancel()
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, self.holdsManual, !self.profileEngine.activeProfile.usesMaximumFanSpeed else { return }
+            self.pauseManual("Waiting for temperature readings")
+        }
+        temperatureDeadline = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + temperatureLimit, execute: task)
     }
 
     private func activeProfileChanged() {
         let profile = profileEngine.activeProfile
         guard lastObservedProfileID != profile.id else { return }
-        profileGeneration &+= 1
-        manualDeadline?.cancel()
-        commandInFlight = false
+        cancelManualCommands()
+        manualRetry?.cancel()
+        manualRetry = nil
+        manualConfirmed = false
+        manualRecovery = RecoveryBudget()
+        profileEngine.pauseControl(nil)
         endBoost(.off)
         let needsRelease = !wasAutomatic
         wasAutomatic = profile.usesAutomaticFanControl
         lastObservedProfileID = profile.id
-        lastComputedRPM = nil
-        lastSentTargets = nil
-        pendingTargets = nil
         fanController.activeProfileName = profile.name
         if profile.usesAutomaticFanControl {
+            holdsManual = false
+            updateActivity()
             // Preserve the initial release and every transition out of manual.
             // With no boost, Stock ↔ Adaptive requires no hardware activity.
             if needsRelease { fanController.setAutoMode { _ in } }
@@ -106,20 +204,23 @@ final class ProfileApplier {
             applyAdaptiveBoost()
             return
         }
-        guard !profile.usesAutomaticFanControl else { return }
+        guard !profile.usesAutomaticFanControl, manualRetry == nil else { return }
+
+        // The helper let go, for example after a restart. Send the targets again.
+        if lastSentTargets != nil, !commandInFlight, !fanController.isManualMode { lastSentTargets = nil }
 
         let reading = sensorManager.currentReading(lastComputedRPM: lastComputedRPM)
         // Skip if we have no real sensor data yet; the helper readSensors
         // populates these on the first XPC round-trip.
-        if reading.cpuTemp == 0 && reading.gpuTemp == 0 && reading.keyboardTemp == 0 {
-            return
-        }
+        guard reading.controlTemperature(for: profile.primarySensor) != nil else { return }
 
         fanController.activeProfileName = profile.name
 
         // Fanless Macs (e.g. MacBook Air) report 0 fans: there is nothing to
         // drive, so Chill just monitors temperatures. Don't issue fan writes.
         guard sensorManager.fanCount > 0 else { return }
+
+        refreshTemperatureDeadline()
 
         let count = min(max(sensorManager.fanCount, 1), 2)
         let fan0Max = sensorManager.fan0MaxRPM
@@ -148,7 +249,7 @@ final class ProfileApplier {
         let heat = sensorManager.adaptiveHeat
         let snapshot = sensorManager.monitor
         guard fanController.isHelperConnected else {
-            endBoost(.failed, failure: "Helper disconnected")
+            endBoost(.failed, failure: "Helper disconnected", recoverable: true)
             return
         }
         guard snapshot.cpu != nil, let temperature = heat.temperature, let sampleDate = heat.lastPoll else {
@@ -165,6 +266,10 @@ final class ProfileApplier {
         }
         if let ramp = boostRamp {
             guard limits == ramp.limits else { endBoost(.failed, failure: "Fan limits changed"); return }
+            guard outstandingBoostCommands > 0 || fanController.isManualMode else {
+                endBoost(.failed, failure: "Helper returned the fans to macOS", recoverable: true)
+                return
+            }
             guard heat.active else { endBoost(.armed); return }
             if snapshot.gpu != nil { boostUsesGPU = true }
             // Never queue ordinary steps behind slow replies. A new heat
@@ -173,9 +278,11 @@ final class ProfileApplier {
                 guard temperature >= AdaptiveHeat.fullSpeedTemperature, ramp.targets != limits else { return }
             }
         } else {
-            guard heat.active, !heat.cooling, fanController.hasAutoAcknowledgement,
+            guard ProcessInfo.processInfo.systemUptime >= boostRetryAt,
+                  heat.active, !heat.cooling, fanController.hasAutoAcknowledgement,
                   !commandInFlight, let ramp = AdaptiveBoostRamp(snapshot: snapshot) else { return }
             boostRamp = ramp
+            updateActivity()
             boostUsesGPU = snapshot.gpu != nil
             profileEngine.updateBoost(.starting)
         }
@@ -186,7 +293,9 @@ final class ProfileApplier {
         boostRamp?.advance(temperature: temperature, at: sampleDate)
         guard let targets = boostRamp?.targets else { return }
         let changed = targets.indices.filter { previous.isEmpty || targets[$0] != previous[$0] }
+        let wasIdle = outstandingBoostCommands == 0
         outstandingBoostCommands += changed.count
+        if wasIdle, !changed.isEmpty { refreshBoostDeadline() }
         let generation = boostGeneration
         for index in changed {
             guard boostGeneration == generation else { return }
@@ -194,12 +303,13 @@ final class ProfileApplier {
                 guard let self, self.boostGeneration == generation else { return }
                 guard success, self.fanController.isHelperConnected else {
                     self.endBoost(.failed, failure: self.fanController.isHelperConnected
-                                  ? "Fan \(index) command failed" : "Helper disconnected")
+                                  ? "Fan \(index) command failed" : "Helper disconnected", recoverable: true)
                     return
                 }
                 self.outstandingBoostCommands -= 1
-                if self.outstandingBoostCommands == 0, self.profileEngine.boost == .starting {
-                    self.profileEngine.updateBoost(.active)
+                if self.outstandingBoostCommands == 0 {
+                    self.boostConfirmed = true
+                    if self.profileEngine.boost == .starting { self.profileEngine.updateBoost(.active) }
                     self.refreshBoostDeadline()
                 }
             }
@@ -214,16 +324,29 @@ final class ProfileApplier {
         let task = DispatchWorkItem { [weak self] in
             guard let self, self.boostGeneration == generation else { return }
             self.endBoost(.failed, failure: self.outstandingBoostCommands > 0
-                          ? "Fan command timed out" : "Sensor poll timed out")
+                          ? "Fan command timed out" : "Sensor poll timed out", recoverable: true)
         }
         boostDeadline = task
-        // The first command also waits for macOS to release the fans.
-        let limit = profileEngine.boost == .starting
-            ? ChillConstants.fanTakeoverDeadline : ChillConstants.fanCommandDeadline
+        let limit = outstandingBoostCommands > 0 ? commandLimit : ChillConstants.boostPollDeadline
         DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: task)
     }
 
-    private func endBoost(_ state: ProfileEngine.BoostState, release: Bool = true, failure: String? = nil) {
+    private func endBoost(_ requested: ProfileEngine.BoostState, release: Bool = true, failure: String? = nil,
+                          recoverable: Bool = false) {
+        var state = requested
+        if state == .failed, recoverable, boostRamp != nil, boostConfirmed {
+            let now = ProcessInfo.processInfo.systemUptime
+            if boostRecovery.claim(at: now) {
+                state = .armed
+                boostRetryAt = now + recoveryDelay
+                profileEngine.noteBoostInterruption(failure ?? "Control unconfirmed")
+            }
+        }
+        if state == .off || (state == .failed && boostRamp != nil) {
+            boostConfirmed = false
+            boostRecovery = RecoveryBudget()
+            boostRetryAt = 0
+        }
         guard boostRamp != nil else { return }
         boostGeneration &+= 1
         boostDeadline?.cancel()
@@ -231,6 +354,7 @@ final class ProfileApplier {
         boostRamp = nil
         outstandingBoostCommands = 0
         boostUsesGPU = false
+        updateActivity()
         profileEngine.updateBoost(state, failure: failure)
         if release { fanController.setAutoMode { _ in } }
     }
@@ -249,6 +373,8 @@ final class ProfileApplier {
         }
 
         commandInFlight = true
+        holdsManual = true
+        updateActivity()
         profileGeneration &+= 1
         let generation = profileGeneration
         var remaining = targets.count
@@ -256,18 +382,15 @@ final class ProfileApplier {
         // under manual control. Only this batch can trip its deadline.
         let deadline = DispatchWorkItem { [weak self] in
             guard let self, self.profileGeneration == generation, self.commandInFlight else { return }
-            self.profileEngine.rejectManualProfile(fan: nil)
+            self.manualFailed(fan: nil)
         }
         manualDeadline = deadline
-        // The first command also waits for macOS to release the fans.
-        let limit = lastSentTargets == nil
-            ? ChillConstants.fanTakeoverDeadline : ChillConstants.fanCommandDeadline
-        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: deadline)
+        DispatchQueue.main.asyncAfter(deadline: .now() + commandLimit, execute: deadline)
 
         let completion: (Int, Bool) -> Void = { [weak self] fan, success in
             guard let self, self.profileGeneration == generation, self.commandInFlight else { return }
             guard success else {
-                self.profileEngine.rejectManualProfile(fan: fan)
+                self.manualFailed(fan: fan)
                 return
             }
             remaining -= 1
@@ -276,6 +399,8 @@ final class ProfileApplier {
             self.manualDeadline?.cancel()
             self.commandInFlight = false
             self.lastSentTargets = targets
+            self.manualConfirmed = true
+            self.profileEngine.pauseControl(nil)
 
             if let pending = self.pendingTargets {
                 self.pendingTargets = nil

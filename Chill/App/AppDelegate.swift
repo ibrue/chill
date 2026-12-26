@@ -50,6 +50,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.mainMenu = MainMenu.make(target: self, settings: #selector(showSettingsWindow))
         setupMenuBar()
         _ = appMonitor
 
@@ -92,10 +93,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowD
         statusObservers.removeAll()
         // Release fan control on quit so the helper doesn't pin manual mode.
         profileApplier.stop(releasingOnQuit: true)
-        let group = DispatchGroup()
-        group.enter()
-        fanController.setAutoMode { _ in group.leave() }
-        _ = group.wait(timeout: .now() + 1.0)
+        fanController.releaseOnQuit(timeout: 1)
     }
 
     // MARK: - Menu Bar Setup

@@ -103,10 +103,10 @@ final class ChillSettingsStore {
         return saved
     }
 
-    @discardableResult
-    func duplicateProfile(_ profile: FanProfile) -> FanProfile {
+    /// An unsaved copy. The editor saves it, so Cancel leaves nothing behind.
+    func copyOfProfile(_ profile: FanProfile) -> FanProfile {
         let baseName = profile.name.replacingOccurrences(of: " Copy", with: "")
-        var copy = FanProfile(
+        return FanProfile(
             name: uniqueProfileName(baseName + " Copy"),
             sfSymbol: profile.sfSymbol,
             primarySensor: profile.primarySensor,
@@ -116,8 +116,6 @@ final class ChillSettingsStore {
             appTriggers: profile.appTriggers,
             isBuiltIn: false
         )
-        copy.id = UUID()
-        return saveProfile(copy)
     }
 
     func deleteProfile(_ profile: FanProfile) {
@@ -192,18 +190,10 @@ final class ChillSettingsStore {
     }
 
     static func loadCustomProfiles(from defaults: UserDefaults = UserDefaults(suiteName: ChillConstants.suiteName) ?? .standard) -> [FanProfile] {
-        guard let data = defaults.data(forKey: Key.customProfiles),
-              let profiles = try? JSONDecoder().decode([FanProfile].self, from: data) else {
-            return []
-        }
-        return profiles
+        SavedList<FanProfile>.load(from: defaults, key: Key.customProfiles)
     }
 
     static func loadAppRules(from defaults: UserDefaults = UserDefaults(suiteName: ChillConstants.suiteName) ?? .standard) -> [AppRule] {
-        guard let data = defaults.data(forKey: Key.appRules),
-              let rules = try? JSONDecoder().decode([AppRule].self, from: data) else {
-            return []
-        }
-        return rules
+        SavedList<AppRule>.load(from: defaults, key: Key.appRules)
     }
 }

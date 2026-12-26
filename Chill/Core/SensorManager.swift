@@ -81,6 +81,12 @@ final class SensorManager {
     @ObservationIgnored private var rawCPUTemp: Float = 0
     @ObservationIgnored private var rawGPUTemp: Float = 0
     @ObservationIgnored private var rawBatteryTemp: Float = 0
+    /// When each temperature last read correctly, in time awake.
+    @ObservationIgnored private var validSince: [String: TimeInterval] = [:]
+    /// Three missed control polls. After that a sensor counts as missing.
+    static let temperatureLifetime: TimeInterval = 6
+    @ObservationIgnored private var overheatPolls = 0
+    @ObservationIgnored private var overheated = false
     @ObservationIgnored private var rawFanCount: Int = 2
     @ObservationIgnored private var rawIsThrottling: Bool = false
     @ObservationIgnored private var rawLastUpdate: Date?
@@ -103,19 +109,19 @@ final class SensorManager {
     }
     var keyboardTemp: Float {
         get { observeRevision(); return rawKeyboardTemp }
-        set { rawKeyboardTemp = newValue; publishRevision() }
+        set { rawKeyboardTemp = newValue; markValid(SMCKey.keyboardTemp); publishRevision() }
     }
     var cpuTemp: Float {
         get { observeRevision(); return rawCPUTemp }
-        set { rawCPUTemp = newValue; publishRevision() }
+        set { rawCPUTemp = newValue; markValid(SMCKey.cpuComplex); publishRevision() }
     }
     var gpuTemp: Float {
         get { observeRevision(); return rawGPUTemp }
-        set { rawGPUTemp = newValue; publishRevision() }
+        set { rawGPUTemp = newValue; markValid(SMCKey.gpuDie); publishRevision() }
     }
     var batteryTemp: Float {
         get { observeRevision(); return rawBatteryTemp }
-        set { rawBatteryTemp = newValue; publishRevision() }
+        set { rawBatteryTemp = newValue; markValid(SMCKey.batteryTemp); publishRevision() }
     }
     var systemWatts: Float? { monitor.watts }
     private(set) var powerRevision: UInt64 = 0
@@ -254,6 +260,7 @@ final class SensorManager {
                           flow: PowerFlow? = nil) {
         snapshot = MonitorSnapshot(readings)
         heat.record(snapshot, at: date)
+        recordOverheating()
         recent.record(readings, snapshot: snapshot, at: date)
         lastSample = date
         if readFlow != nil {
@@ -283,6 +290,7 @@ final class SensorManager {
         popupTemps.removeAll()
         snapshot = MonitorSnapshot()
         heat = AdaptiveHeat()
+        recordOverheating()
         recent.record([:], snapshot: snapshot, at: date)
         lastSample = nil
         display.clear()
@@ -352,10 +360,7 @@ final class SensorManager {
             if let v = readings[SMCKey.fanMax1], v.isFinite, (1_000...20_000).contains(v) {
                 self.rawFan1MaxRPM = v
             }
-            self.rawKeyboardTemp = self.acceptedTemperature(readings[SMCKey.keyboardTemp], current: self.rawKeyboardTemp)
-            self.rawCPUTemp = self.acceptedTemperature(readings[SMCKey.cpuComplex], current: self.rawCPUTemp)
-            self.rawGPUTemp = self.acceptedTemperature(readings[SMCKey.gpuDie], current: self.rawGPUTemp)
-            self.rawBatteryTemp = self.acceptedTemperature(readings[SMCKey.batteryTemp], current: self.rawBatteryTemp)
+            self.acceptControlTemperatures(readings)
             if hasStandardReadings { self.updateFanCount(from: readings) }
             self.rawIsThrottling = self.rawCPUTemp > 95
             if !hasStandardReadings {
@@ -417,6 +422,30 @@ final class SensorManager {
         sensorRevision &+= 1
     }
 
+    private func markValid(_ key: String) {
+        validSince[key] = ProcessInfo.processInfo.systemUptime
+    }
+
+    private func acceptControlTemperatures(_ readings: [String: Float]) {
+        for key in [SMCKey.keyboardTemp, SMCKey.cpuComplex, SMCKey.gpuDie, SMCKey.batteryTemp]
+        where snapshot.temperatures.contains(key) { markValid(key) }
+        rawKeyboardTemp = acceptedTemperature(readings[SMCKey.keyboardTemp], current: rawKeyboardTemp)
+        rawCPUTemp = acceptedTemperature(readings[SMCKey.cpuComplex], current: rawCPUTemp)
+        rawGPUTemp = acceptedTemperature(readings[SMCKey.gpuDie], current: rawGPUTemp)
+        rawBatteryTemp = acceptedTemperature(readings[SMCKey.batteryTemp], current: rawBatteryTemp)
+    }
+
+    /// Two polls in a row, so one short spike does not reach full speed.
+    private func recordOverheating() {
+        guard let hottest = [snapshot.cpu, snapshot.gpu].compactMap({ $0 }).max() else {
+            overheatPolls = 0
+            overheated = false
+            return
+        }
+        overheatPolls = hottest >= AdaptiveHeat.fullSpeedTemperature ? overheatPolls + 1 : 0
+        if overheatPolls >= 2 { overheated = true } else if hottest < 90 { overheated = false }
+    }
+
     private func acceptedTemperature(_ candidate: Float?, current: Float) -> Float {
         guard let candidate, candidate.isFinite, (10...125).contains(candidate) else {
             return current
@@ -434,15 +463,21 @@ final class SensorManager {
 
     /// Build a SensorReading snapshot.
     func currentReading(lastComputedRPM: Float? = nil) -> SensorReading {
-        SensorReading(
+        let now = ProcessInfo.processInfo.systemUptime
+        func fresh(_ key: String, _ value: Float) -> Float {
+            guard let seen = validSince[key], now - seen < Self.temperatureLifetime else { return 0 }
+            return value
+        }
+        return SensorReading(
             timestamp: lastUpdate ?? Date(),
             fan0RPM: fan0RPM,
             fan1RPM: fan1RPM,
-            keyboardTemp: keyboardTemp,
-            cpuTemp: cpuTemp,
-            gpuTemp: gpuTemp,
-            batteryTemp: batteryTemp,
-            lastComputedRPM: lastComputedRPM
+            keyboardTemp: fresh(SMCKey.keyboardTemp, keyboardTemp),
+            cpuTemp: fresh(SMCKey.cpuComplex, cpuTemp),
+            gpuTemp: fresh(SMCKey.gpuDie, gpuTemp),
+            batteryTemp: fresh(SMCKey.batteryTemp, batteryTemp),
+            lastComputedRPM: lastComputedRPM,
+            overheated: overheated
         )
     }
 }

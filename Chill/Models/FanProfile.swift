@@ -48,6 +48,12 @@ struct FanProfile: Codable, Identifiable, Hashable {
         self.isBuiltIn = isBuiltIn
     }
 
+    /// Equality only compares IDs. This compares what the editor can change.
+    func hasSameSettings(as other: FanProfile) -> Bool {
+        name == other.name && sfSymbol == other.sfSymbol && primarySensor == other.primarySensor
+            && curve == other.curve && hysteresisDegrees == other.hysteresisDegrees
+    }
+
     // MARK: - Built-in Profiles
 
     private enum BuiltInID {
@@ -240,12 +246,8 @@ struct FanProfile: Codable, Identifiable, Hashable {
 
     /// Get all custom profiles
     static func allCustom() -> [FanProfile] {
-        if let data = UserDefaults(suiteName: ChillConstants.suiteName)?.data(forKey: "customProfiles") {
-            if let profiles = try? JSONDecoder().decode([FanProfile].self, from: data) {
-                return profiles
-            }
-        }
-        return []
+        let data = UserDefaults(suiteName: ChillConstants.suiteName)?.data(forKey: "customProfiles")
+        return data.map { SavedList<FanProfile>.decode($0).items } ?? []
     }
 }
 

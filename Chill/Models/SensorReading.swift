@@ -9,6 +9,8 @@ struct SensorReading {
     var gpuTemp: Float = 0
     var batteryTemp: Float = 0
     var lastComputedRPM: Float?
+    /// CPU or GPU has reached the full-speed temperature.
+    var overheated = false
 
     /// Get temperature value for a sensor key
     func value(for sensorKey: String) -> Float {
@@ -24,6 +26,12 @@ struct SensorReading {
         default:
             return cpuTemp  // Fallback
         }
+    }
+
+    /// The chosen sensor, or the CPU or GPU when that one is missing. Never
+    /// treat a missing sensor as a cold one.
+    func controlTemperature(for sensorKey: String) -> Float? {
+        [value(for: sensorKey), cpuTemp, gpuTemp].first { $0 > 0 }
     }
 
     /// Create from sensor manager
